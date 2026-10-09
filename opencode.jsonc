@@ -4,6 +4,9 @@
     "opencode-codex-usage@latest"
   ],
   "compaction": {
-      "auto": true
+    "auto": true,
+    "prune": true,
+    "reserved": 20000,
+    "preserve_recent_tokens": 8000
   }
 }
