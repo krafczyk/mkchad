@@ -4,6 +4,7 @@ local server_config = assert(arg[2], "pass an isolated server config path")
 vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
+vim.env.OPENCODE_PASSWORD = "synthetic-direct-startup-password"
 
 assert(vim.fn.mkdir(vim.fs.dirname(server_config), "p", 448) ~= 0 or vim.uv.fs_stat(vim.fs.dirname(server_config)))
 vim.fn.writefile({ vim.json.encode { tls_proxy = false } }, server_config)
@@ -41,10 +42,12 @@ end
 
 local fake = vim.fs.joinpath(root, "opencode")
 local spawn_log = vim.fs.joinpath(root, "backend-spawns.log")
+local info_mode = vim.fs.joinpath(root, "info-mode")
+vim.fn.writefile({ "ready" }, info_mode)
 vim.fn.writefile({
   "#!/usr/bin/env python3",
-  "import base64, os, socket, sys, threading",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('fake-direct-1'); raise SystemExit(0)",
+  "import base64, json, os, socket, sys, threading",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
   "with open(" .. vim.json.encode(spawn_log) .. ", 'a') as out: out.write(str(os.getpid()) + '\\n')",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
@@ -56,13 +59,16 @@ vim.fn.writefile({
   "        part = client.recv(4096)",
   "        if not part: return",
   "        raw += part",
-  "      password = os.environ.get('OPENCODE_SERVER_PASSWORD')",
-  "      username = os.environ.get('OPENCODE_SERVER_USERNAME', 'opencode')",
+  "      assert raw.startswith(b'GET /api/info ')",
+  "      password = os.environ.get('OPENCODE_PASSWORD')",
+  "      username = 'opencode'",
   "      expected = b'Authorization: Basic ' + base64.b64encode((username + ':' + password).encode()) if password else None",
   "      if expected and expected not in raw.split(b'\\r\\n\\r\\n', 1)[0]:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
-  '      body = b\'{\\"healthy\\":true,\\"version\\":\\"fake-direct-1\\"}\'',
-  "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
+  "      with open(" .. vim.json.encode(info_mode) .. ") as source: info_mode = source.read().strip()",
+  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.0', pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
+  "      status = b'500 Failed' if info_mode == 'failed' else b'503 Unavailable' if info_mode == 'not-ready' else b'200 OK'",
+  "      client.sendall(b'HTTP/1.1 ' + status + b'\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=handle, args=(client,), daemon=True).start()",
 }, fake)
@@ -99,13 +105,34 @@ assert(state.proxy == nil and state.ca_path == nil and state.certificate_identit
 assert(state.backend.port == state.port)
 assert(lifecycle.process_is_owned(state))
 assert(lifecycle.process_listens_on_port(state.backend.pid, state.port))
-assert(tui_command[1] == "opencode" and tui_command[2] == "attach" and tui_command[3] == state.url)
+assert(vim.deep_equal(tui_command, { fake, vim.fn.getcwd(), "--server", state.url }))
 assert(tui_ca == nil, "direct TUI received a TLS CA setting")
 assert(vim.g.opencode_opts.server.ca_cert() == nil, "direct plugin state exposed a CA")
 assert(not vim.uv.fs_stat(lifecycle.paths().tls), "direct startup created TLS material")
 
-local response = vim.fn.system { "curl", "--silent", "--show-error", "--max-time", "2", state.url .. "/global/health" }
-assert(vim.v.shell_error == 0 and response:find("healthy", 1, true), response)
+local response = vim.fn.system {
+  "curl",
+  "--silent",
+  "--show-error",
+  "--max-time",
+  "2",
+  "--write-out",
+  "%{http_code}",
+  state.url .. "/api/info",
+}
+assert(vim.v.shell_error == 0 and response == "401", "direct v2 info accepted anonymous readiness")
+
+local admitted_bytes = table.concat(vim.fn.readfile(lifecycle.paths().state), "\n")
+local admitted_spawns = #vim.fn.readfile(spawn_log)
+for _, mode in ipairs { "v1", "no-pty", "wrong-pid", "failed", "not-ready" } do
+  vim.fn.writefile({ mode }, info_mode)
+  local admitted, refusal = await(vim.g.opencode_opts.server.ensure, 5000)
+  assert(not admitted and refusal, mode .. " info was admitted")
+  assert(#vim.fn.readfile(spawn_log) == admitted_spawns, mode .. " launched a replacement backend")
+  assert(not process_dead(state.backend.pid), mode .. " signaled the recorded backend")
+  assert(table.concat(vim.fn.readfile(lifecycle.paths().state), "\n") == admitted_bytes, mode .. " rewrote authority")
+end
+vim.fn.writefile({ "ready" }, info_mode)
 
 local old_generation, old_backend = state.generation, state.backend.pid
 local old_port = state.port
@@ -145,10 +172,12 @@ end
 stop_state(state)
 
 local direct_password = "direct-test-password-not-for-output"
+vim.env.OPENCODE_PASSWORD = nil
+vim.env.OPENCODE_SERVER_PASSWORD = nil
 vim.fn.writefile(
   { vim.json.encode {
     tls_proxy = false,
-    username = "direct-user",
+    username = "opencode",
     password = direct_password,
   } },
   server_config
@@ -165,17 +194,17 @@ local unauthenticated_code = vim.fn.system {
   "/dev/null",
   "--write-out",
   "%{http_code}",
-  state.url .. "/global/health",
+  state.url .. "/api/info",
 }
 assert(vim.v.shell_error == 0 and unauthenticated_code == "401", "direct unauthenticated request was not rejected")
 local authenticated_code = vim.fn.system(
   { "curl", "--config", "-" },
   table.concat({
     "silent",
-    'user = "direct-user:' .. direct_password .. '"',
+    'user = "opencode:' .. direct_password .. '"',
     'output = "/dev/null"',
     'write-out = "%{http_code}"',
-    'url = "' .. state.url .. '/global/health"',
+    'url = "' .. state.url .. '/api/info"',
   }, "\n")
 )
 assert(vim.v.shell_error == 0 and authenticated_code == "200", "direct authenticated request failed")
@@ -184,6 +213,7 @@ assert(not encoded_state:find(direct_password, 1, true), "direct password leaked
 local backend_argv = table.concat(vim.fn.readfile("/proc/" .. state.backend.pid .. "/cmdline", "b"), "\n")
 assert(not backend_argv:find(direct_password, 1, true), "direct password leaked into backend argv")
 stop_state(state)
+vim.env.OPENCODE_PASSWORD = "synthetic-direct-startup-password"
 
 local conflict = assert(vim.uv.new_tcp())
 assert(conflict:bind("127.0.0.1", 0) == 0 and conflict:listen(1, function() end) == 0)

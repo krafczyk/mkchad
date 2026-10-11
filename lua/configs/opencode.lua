@@ -1,6 +1,13 @@
+--- Managed OpenCode lifecycle and editor attachment configuration.
+--- Loads private process-cached settings, registers editor commands unless in
+--- lifecycle-only mode, and exposes bounded callback APIs at the module return.
+--- Mutating operations own detached processes/state under the lifecycle fence;
+--- status is observational. Authenticated v2 info supplements, never substitutes
+--- for, process/listener/TLS identity. Credentials never enter launch argv/results.
 local uv = vim.uv
 local config_source = vim.fn.fnamemodify(debug.getinfo(1, "S").source:gsub("^@", ""), ":p")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config_source)))
+package.path = vim.fs.joinpath(config_root, "lua", "?.lua") .. ";" .. package.path
 local host = "127.0.0.1"
 local preferred_port = 4096
 local startup_timeout_ms = 30000
@@ -60,9 +67,9 @@ local flock_unlock = 8
 
 local function no_password_warning()
   if requested_transport and requested_transport() == "loopback-http" then
-    return "WARNING: OPENCODE_SERVER_PASSWORD is not set. The trusted-host direct HTTP endpoint is accessible to other local users and processes; Basic Auth remains optional and does not encrypt loopback traffic. Set a strong existing password in opencode-server.json or the process environment, then stop and restart the shared server."
+    return "Managed v2 requires OPENCODE_PASSWORD (legacy OPENCODE_SERVER_PASSWORD is accepted). Direct HTTP is only for the explicit trusted-host profile; Basic Auth does not encrypt loopback traffic."
   end
-  return "WARNING: OPENCODE_SERVER_PASSWORD is not set. TLS authenticates the OpenCode server, not clients; both the public proxy and discoverable internal loopback backend are accessible to other local users. Set a strong existing password in opencode-server.json or the process environment, then stop and restart the shared server."
+  return "Managed v2 requires OPENCODE_PASSWORD (legacy OPENCODE_SERVER_PASSWORD is accepted). TLS authenticates the server, not clients; set a strong existing password before managed launch."
 end
 
 local function notify(message, level)
@@ -180,7 +187,7 @@ local function ensure_state_dir()
   return state_paths
 end
 
-local test_hooks = {}
+local test_hooks = { server_config_mapped = {}, protocol = require "mkchad.opencode.protocol", local_tui_epoch = 0 }
 
 local function authority_root_is_stable(identity)
   local root = identity and uv.fs_lstat(paths().root)
@@ -809,6 +816,12 @@ local function safe_string(value, maximum)
 end
 
 local function load_server_config()
+  for name, mapping in pairs(test_hooks.server_config_mapped) do
+    if vim.env[name] == mapping.after then
+      vim.env[name] = mapping.before
+    end
+  end
+  test_hooks.server_config_mapped = {}
   for name, value in pairs(server_config_applied) do
     if vim.env[name] == value then
       vim.env[name] = nil
@@ -886,6 +899,10 @@ local function load_server_config()
       server_config_error = "username must be a non-empty control-free string without ':'"
       return nil, server_config_error
     end
+    if parsed.username ~= nil and parsed.username ~= "opencode" then
+      server_config_error = "managed v2 requires fixed username opencode"
+      return nil, server_config_error
+    end
     if parsed.password ~= nil and not safe_string(parsed.password, 4096) then
       server_config_error = "password must be a non-empty control-free string"
       return nil, server_config_error
@@ -909,6 +926,17 @@ local function load_server_config()
     if (not vim.env[name] or vim.env[name] == "") and value then
       vim.env[name] = value
       server_config_applied[name] = value
+    end
+  end
+  local credentials, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
+  if not credentials then
+    server_config_error = credential_err
+    return nil, server_config_error
+  end
+  for name, value in pairs(credentials) do
+    if vim.env[name] ~= value then
+      test_hooks.server_config_mapped[name] = { before = vim.env[name], after = value }
+      vim.env[name] = value
     end
   end
   return true
@@ -1355,6 +1383,11 @@ local function probe_health(state, callback, authenticated)
     callback(nil, { kind = "untrusted state", latency_ms = 0 })
     return
   end
+  local _, version_err = test_hooks.protocol.version(state.backend and state.backend.local_version)
+  if version_err then
+    callback(nil, { kind = "incompatible", message = version_err, latency_ms = 0 })
+    return
+  end
   local started_at = uv.hrtime()
   local command = {
     "curl",
@@ -1369,48 +1402,33 @@ local function probe_health(state, callback, authenticated)
     "-",
     "--write-out",
     "\n%{http_code}",
-    state.url .. "/global/health",
+    state.url .. require("mkchad.opencode.contracts").managed_protocol.info_path,
   }
   local config = ca_config .. 'header = "Accept: application/json"\n'
-  if authenticated and vim.env.OPENCODE_SERVER_PASSWORD and vim.env.OPENCODE_SERVER_PASSWORD ~= "" then
-    config = config
-      .. 'user = "'
-      .. curl_quote((vim.env.OPENCODE_SERVER_USERNAME or "opencode") .. ":" .. vim.env.OPENCODE_SERVER_PASSWORD)
-      .. '"\n'
+  local credentials, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
+  if not authenticated or not credentials or not credentials.OPENCODE_PASSWORD then
+    callback(nil, {
+      kind = "unauthorized",
+      latency_ms = 0,
+      message = credential_err or "Set OPENCODE_PASSWORD (or legacy OPENCODE_SERVER_PASSWORD) before managed v2 launch",
+    })
+    return
   end
+  config = config .. 'user = "' .. curl_quote("opencode:" .. credentials.OPENCODE_PASSWORD) .. '"\n'
   run_subprocess(command, { stdin = config, timeout_ms = 3000 }, function(result, subprocess_err)
     local response = result and result.stdout or ""
     local status = tonumber(response:match "\n(%d%d%d)%s*$")
     local body = response:gsub("\n%d%d%d%s*$", "")
     local latency_ms = math.floor((uv.hrtime() - started_at) / 1000000)
-    if status == 401 then
-      callback(nil, { kind = "unauthorized", latency_ms = latency_ms })
-      return
-    end
-    if subprocess_err or not status or status < 200 or status >= 300 then
-      local message = result and result.stderr or ""
-      local kind = message:find("timed out", 1, true) and "timeout" or "unavailable"
-      if result and result.timed_out then
-        kind = "timeout"
-      end
-      callback(nil, {
-        kind = kind,
-        latency_ms = latency_ms,
-        status = status,
-        message = subprocess_err or vim.trim(message),
-      })
-      return
-    end
-    local ok, health = pcall(vim.json.decode, body)
-    if not ok or type(health) ~= "table" then
-      callback(nil, { kind = "invalid JSON", latency_ms = latency_ms })
-      return
-    end
-    if health.healthy ~= true then
-      callback(nil, { kind = "unhealthy", latency_ms = latency_ms })
-      return
-    end
-    callback(health, { kind = "healthy", latency_ms = latency_ms, status = status })
+    local failure = subprocess_err
+        and ((result and (result.timed_out or result.code == 28)) and "timeout" or "unavailable")
+      or nil
+    local health, detail = test_hooks.protocol.readiness(status, body, {
+      pid = state.backend and state.backend.pid,
+      version = state.backend and state.backend.local_version,
+    }, failure)
+    detail.latency_ms = latency_ms
+    callback(health, detail)
   end)
 end
 
@@ -2544,12 +2562,12 @@ local function resolve_executable(deadline_ns, callback)
       callback(nil, nil, "Unable to query the bounded OpenCode version: " .. subprocess_err)
       return
     end
-    local version = result.stdout:match "^([^\r\n]+)"
-    if not safe_string(version, 128) then
-      callback(nil, nil, "OpenCode version output was malformed")
+    local version, version_err = test_hooks.protocol.version(result.stdout)
+    if not version then
+      callback(nil, nil, version_err)
       return
     end
-    callback(executable, version)
+    callback(executable, "opencode v" .. version)
   end)
 end
 
@@ -3774,6 +3792,7 @@ local function tui_valid()
 end
 
 local function close_local_tui()
+  test_hooks.local_tui_epoch = test_hooks.local_tui_epoch + 1
   if tui_valid() then
     local_tui.term:close()
   end
@@ -3819,59 +3838,92 @@ local function ensure_local_tui(state, callback)
     callback(true)
     return
   end
-  close_local_tui()
-  local command = { "opencode", "attach", state.url, "--dir", cwd }
-  local environment = state_transport(state) == "tls-proxy" and { NODE_EXTRA_CA_CERTS = state.ca_path } or nil
-  local term, created = require("snacks.terminal").get(
-    command,
-    vim.tbl_deep_extend("force", terminal_opts(), {
-      create = true,
-      env = environment,
-    })
-  )
-  if not term then
-    callback(false, "Unable to create the local OpenCode attached TUI")
+  local executable = state.backend and state.backend.executable or state.executable
+  if
+    not absolute_path(executable)
+    or not test_hooks.protocol.version(state.backend and state.backend.server_version or state.server_version)
+  then
+    callback(
+      false,
+      "Managed TUI requires a selected pinned v2 binary and authenticated endpoint; retry with qualified lifecycle assets"
+    )
     return
   end
-  local buffer = term.buf or term.bufnr
-  local job = term.job or term.job_id
-  if (not job or job <= 0) and buffer and vim.api.nvim_buf_is_valid(buffer) then
-    job = vim.b[buffer].terminal_job_id
-  end
-  if type(job) ~= "number" or job <= 0 then
-    callback(false, "OpenCode attached TUI did not expose a live terminal job")
+  local command = test_hooks.protocol.tui_argv(executable, cwd, state.url)
+  local environment, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
+  if not environment or not environment.OPENCODE_PASSWORD then
+    callback(false, credential_err or "Managed TUI requires OPENCODE_PASSWORD (or legacy OPENCODE_SERVER_PASSWORD)")
     return
   end
-  local_tui = {
-    term = term,
-    job = job,
-    url = state.url,
-    directory = cwd,
-    generation = state.generation,
-    transport = state_transport(state),
-    certificate_identity = state.certificate_identity,
-    command = command,
-  }
-  if buffer and vim.api.nvim_buf_is_valid(buffer) then
-    vim.api.nvim_create_autocmd("TermClose", {
-      buffer = buffer,
-      once = true,
-      callback = function()
-        -- TermClose status is not a liveness signal: SIGKILL and normal exit
-        -- are both dead local TUIs and must be recreated on the next operation.
-        if local_tui and local_tui.term == term then
-          local_tui = nil
-        end
-      end,
-    })
+  if state_transport(state) == "tls-proxy" then
+    environment.NODE_EXTRA_CA_CERTS = state.ca_path
   end
-  if created then
-    vim.defer_fn(function()
+  local epoch = test_hooks.local_tui_epoch
+  local function start_selected_tui()
+    if epoch ~= test_hooks.local_tui_epoch then
+      callback(false, "OpenCode attachment was superseded while verifying the selected binary")
+      return
+    end
+    close_local_tui()
+    local term, created = require("snacks.terminal").get(
+      command,
+      vim.tbl_deep_extend("force", terminal_opts(), {
+        create = true,
+        env = environment,
+      })
+    )
+    if not term then
+      callback(false, "Unable to create the local OpenCode attached TUI")
+      return
+    end
+    local buffer = term.buf or term.bufnr
+    local job = term.job or term.job_id
+    if (not job or job <= 0) and buffer and vim.api.nvim_buf_is_valid(buffer) then
+      job = vim.b[buffer].terminal_job_id
+    end
+    if type(job) ~= "number" or job <= 0 then
+      callback(false, "OpenCode attached TUI did not expose a live terminal job")
+      return
+    end
+    local_tui = {
+      term = term,
+      job = job,
+      url = state.url,
+      directory = cwd,
+      generation = state.generation,
+      transport = state_transport(state),
+      certificate_identity = state.certificate_identity,
+      command = command,
+    }
+    if buffer and vim.api.nvim_buf_is_valid(buffer) then
+      vim.api.nvim_create_autocmd("TermClose", {
+        buffer = buffer,
+        once = true,
+        callback = function()
+          -- TermClose status is not a liveness signal: SIGKILL and normal exit
+          -- are both dead local TUIs and must be recreated on the next operation.
+          if local_tui and local_tui.term == term then
+            local_tui = nil
+          end
+        end,
+      })
+    end
+    if created then
+      vim.defer_fn(function()
+        callback(true)
+      end, local_tui_bootstrap_ms)
+    else
       callback(true)
-    end, local_tui_bootstrap_ms)
-  else
-    callback(true)
+    end
   end
+  run_subprocess({ executable, "--version" }, { timeout_ms = subprocess_timeout_ms }, function(result, err)
+    local admitted, version_err = test_hooks.protocol.version(result and result.stdout)
+    if err or not admitted then
+      callback(false, version_err or "Unable to verify the selected TUI binary; managed attachment was refused")
+      return
+    end
+    start_selected_tui()
+  end)
 end
 
 function test_hooks.broker_receipt_matches_backend(receipt, backend)
@@ -3955,7 +4007,17 @@ local function managed_state_if_healthy(state, requested, callback)
           callback(state, detail)
         end
       else
-        callback(nil, { kind = "owned-unhealthy", message = detail.kind })
+        if
+          detail.kind == "incompatible"
+          or detail.kind == "failed"
+          or detail.kind == "stopping"
+          or detail.kind == "starting"
+          or detail.kind == "not-ready"
+        then
+          callback(nil, detail)
+        else
+          callback(nil, { kind = "owned-unhealthy", message = detail.kind })
+        end
       end
     end, true)
   end
@@ -4383,7 +4445,7 @@ local function spawn_direct(previous, deadline_ns, callback, excluded_public)
       return
     end
     local backend_pid, backend_spawn_err =
-      spawn_detached(executable, { "serve", "--hostname", host, "--port", tostring(public_port) }, state_paths.log)
+      spawn_detached(executable, test_hooks.protocol.serve_args(host, public_port), state_paths.log)
     if not backend_pid then
       local removed, remove_err = remove_matching_launch_intent(generation)
       callback(
@@ -4531,7 +4593,13 @@ local function spawn_direct(previous, deadline_ns, callback, excluded_public)
                 return
               end
               callback(state)
-            elseif uv.hrtime() >= deadline_ns or detail.kind == "unauthorized" then
+            elseif
+              uv.hrtime() >= deadline_ns
+              or detail.kind == "unauthorized"
+              or detail.kind == "incompatible"
+              or detail.kind == "failed"
+              or detail.kind == "stopping"
+            then
               cleanup_failed_pair(state, deadline_ns, function(cleaned, cleanup_err)
                 callback(
                   nil,
@@ -4839,7 +4907,13 @@ local function spawn_broker_pair(previous, deadline_ns, callback, excluded_publi
                       remove_matching_launch_intent(generation)
                       return callback(state)
                     end
-                    if uv.hrtime() >= deadline_ns or detail.kind == "unauthorized" then
+                    if
+                      uv.hrtime() >= deadline_ns
+                      or detail.kind == "unauthorized"
+                      or detail.kind == "incompatible"
+                      or detail.kind == "failed"
+                      or detail.kind == "stopping"
+                    then
                       return callback(nil, "Pinned HTTPS health failed (" .. detail.kind .. ")")
                     end
                     vim.defer_fn(ready, health_interval_ms)
@@ -4870,6 +4944,16 @@ local function ensure_backend(callback, attach_tui)
     return
   end
   ensure_active = true
+  local credentials, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
+  if server_config_error or not credentials or not credentials.OPENCODE_PASSWORD then
+    finish_ensure(
+      false,
+      server_config_error
+        or credential_err
+        or "Managed v2 launch requires OPENCODE_PASSWORD (or legacy OPENCODE_SERVER_PASSWORD); native generated-password discovery is not used"
+    )
+    return
+  end
   local operation_timeout_ms = startup_timeout_ms
   if vim.g.mkchad_opencode_test_api and is_integer(vim.g.mkchad_opencode_test_timeout_ms, 100, startup_timeout_ms) then
     operation_timeout_ms = vim.g.mkchad_opencode_test_timeout_ms
@@ -4900,6 +4984,14 @@ local function ensure_backend(callback, attach_tui)
     elseif detail.kind == "unverifiable-pid" then
       return "Refusing to replace a live unverifiable managed process: " .. (detail.message or "ownership mismatch")
     elseif detail.kind == "mode-mismatch" then
+      return detail.message
+    elseif
+      detail.kind == "incompatible"
+      or detail.kind == "failed"
+      or detail.kind == "stopping"
+      or detail.kind == "starting"
+      or detail.kind == "not-ready"
+    then
       return detail.message
     end
   end
@@ -5190,11 +5282,12 @@ function command_adapter.endpoint_state(value)
   local generation = value.generation
   local ca_cert = value.ca_cert
   local server_version = value.server_version
+  local executable = value.executable
   local port = type(url) == "string" and tonumber(url:match "^https?://127%.0%.0%.1:(%d+)$") or nil
   if not port or port < 1 or port > 65535 or not command_adapter.safe_string(generation, 256) then
     return nil
   end
-  if server_version ~= nil and not command_adapter.safe_string(server_version, 128) then
+  if not test_hooks.protocol.version(server_version) or not absolute_path(executable) then
     return nil
   end
   if transport == "tls-proxy" then
@@ -5218,6 +5311,7 @@ function command_adapter.endpoint_state(value)
     generation = generation,
     ca_cert = ca_cert,
     server_version = server_version,
+    executable = executable,
   }
 end
 
@@ -5255,7 +5349,8 @@ function command_adapter.decode(action, stdout)
     if result.status == "healthy" then
       result.state = command_adapter.endpoint_state(result.state)
       if not result.state then
-        return nil, "mkchad-opencode-server returned an inconsistent endpoint"
+        return nil,
+          "mkchad-opencode-server returned an incompatible endpoint; managed attachment requires the pinned v2 version and selected executable"
       end
     elseif
       (
@@ -5349,6 +5444,7 @@ function command_adapter.cached_endpoint()
     generation = command_adapter.endpoint_cache.generation,
     ca_path = command_adapter.endpoint_cache.ca_cert,
     server_version = command_adapter.endpoint_cache.server_version,
+    executable = command_adapter.endpoint_cache.executable,
   }
 end
 
@@ -5380,6 +5476,7 @@ function command_adapter.status(callback)
 end
 
 function command_adapter.stop(callback)
+  test_hooks.local_tui_epoch = test_hooks.local_tui_epoch + 1
   command_adapter.endpoint_epoch = command_adapter.endpoint_epoch + 1
   command_adapter.endpoint_cache = nil
   command_adapter.invoke("stop", function(result, command_err)
@@ -6244,7 +6341,7 @@ local function render_info(
       if
         state.backend.local_version ~= "unknown"
         and health.version
-        and state.backend.local_version ~= health.version
+        and test_hooks.protocol.version(state.backend.local_version) ~= health.version
       then
         table.insert(
           lines,
@@ -6311,6 +6408,11 @@ end
 -- presentation layer.  The standalone entrypoint uses them from a fresh
 -- headless Neovim process; the normal adapter continues to own notifications
 -- and the attached terminal.
+--- Ensure a verified authenticated pinned-v2 generation without attaching a TUI.
+--- @param callback fun(ok:boolean, error:string|nil, state:table|nil) Completion,
+--- once per caller; returns owned state only after bounded readiness. May spawn
+--- processes and write private lifecycle state; incompatible live info refuses
+--- replacement. Configuration/authentication/identity/deadline failures return false.
 local function ensure_server(callback)
   local loaded, config_err = load_server_config()
   if not loaded then
@@ -6340,6 +6442,11 @@ function test_hooks.inventory_projection(status, state)
   }
 end
 
+--- Observe persisted generation and fresh authenticated readiness without repair.
+--- @param callback fun(status:string, state:table|nil, message:string|nil, code:string|nil, projection:table)
+--- Bounded completion; healthy alone exposes verified state. Other observations
+--- provide sanitized diagnostics/inventory evidence. Never spawns a service,
+--- signals processes, or creates/updates lifecycle authority.
 local function observe_server(callback)
   local function complete(status, public_state, message, diagnostic_code, evidence_state)
     callback(
@@ -6973,6 +7080,7 @@ if vim.g.mkchad_opencode_test_api then
     stop_legacy = stop_legacy,
     ensure_certificate_material = ensure_certificate_material,
     resolve_executable = resolve_executable,
+    probe_health = probe_health,
     run_subprocess = run_subprocess,
     certificate_identity = certificate_identity,
     capture_process = capture_process,

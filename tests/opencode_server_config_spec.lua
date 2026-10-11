@@ -31,7 +31,8 @@ end
 vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
-write_config({ port = occupied_port, username = "configured-user", password = secret })
+vim.env.OPENCODE_PASSWORD = nil
+write_config({ port = occupied_port, username = "opencode", password = secret })
 
 vim.g.mkchad_opencode_test_api = true
 vim.g.mkchad_opencode_test_server_config = server_config
@@ -39,8 +40,9 @@ dofile(config)
 lifecycle = vim.g.mkchad_opencode_test_api
 
 assert(vim.env.OPENCODE_PORT == tostring(occupied_port))
-assert(vim.env.OPENCODE_SERVER_USERNAME == "configured-user")
+assert(vim.env.OPENCODE_SERVER_USERNAME == "opencode")
 assert(vim.env.OPENCODE_SERVER_PASSWORD == secret)
+assert(vim.env.OPENCODE_PASSWORD == secret, "file password was not mapped to v2")
 assert(lifecycle.server_setting_source("OPENCODE_PORT") == "config file")
 assert(lifecycle.server_setting_source("OPENCODE_SERVER_PASSWORD") == "config file")
 assert(lifecycle.requested_transport() == "tls-proxy", "absent tls_proxy must preserve TLS")
@@ -52,6 +54,7 @@ assert(lifecycle.server_setting_source("OPENCODE_SERVER_PASSWORD") == "environme
 vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
+vim.env.OPENCODE_PASSWORD = nil
 
 write_config({ port = occupied_port, tls_proxy = false })
 assert(lifecycle.load_server_config())
@@ -74,15 +77,25 @@ assert(not conflict_err:find(secret, 1, true), "port failure exposed the configu
 assert(lifecycle.read_state() == nil, "occupied configured port changed lifecycle state")
 
 vim.env.OPENCODE_PORT = "45678"
-vim.env.OPENCODE_SERVER_USERNAME = "environment-user"
+vim.env.OPENCODE_SERVER_USERNAME = "opencode"
 vim.env.OPENCODE_SERVER_PASSWORD = "environment-secret"
-write_config({ port = occupied_port, username = "ignored-user", password = "ignored-secret" })
+write_config({ port = occupied_port, username = "opencode", password = "ignored-secret" })
 assert(lifecycle.load_server_config())
 assert(vim.env.OPENCODE_PORT == "45678")
-assert(vim.env.OPENCODE_SERVER_USERNAME == "environment-user")
+assert(vim.env.OPENCODE_SERVER_USERNAME == "opencode")
 assert(vim.env.OPENCODE_SERVER_PASSWORD == "environment-secret")
+assert(vim.env.OPENCODE_PASSWORD == "environment-secret", "legacy alias was not intentionally mapped")
 assert(lifecycle.server_setting_source("OPENCODE_PORT") == "environment")
 assert(lifecycle.server_setting_source("OPENCODE_SERVER_PASSWORD") == "environment")
+
+vim.env.OPENCODE_PASSWORD = "preferred-secret"
+assert(lifecycle.load_server_config())
+assert(vim.env.OPENCODE_SERVER_PASSWORD == "preferred-secret", "v2 password did not take precedence for legacy clients")
+vim.env.OPENCODE_SERVER_USERNAME = "environment-user"
+expect_config_error("fixed username opencode")
+vim.env.OPENCODE_SERVER_USERNAME = "opencode"
+write_config({ username = "configured-user", password = secret })
+expect_config_error("fixed username opencode")
 
 write_config({ port = occupied_port, password = secret }, 420)
 expect_config_error("mode 0600")
@@ -120,6 +133,7 @@ vim.uv.fs_unlink(symlink_target)
 vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
+vim.env.OPENCODE_PASSWORD = nil
 assert(lifecycle.load_server_config())
 assert(lifecycle.requested_transport() == "tls-proxy")
 listener:close()

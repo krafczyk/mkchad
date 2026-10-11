@@ -6,6 +6,44 @@
 
 ## OpenCode shared server
 
+### Pinned v2 launch adapter (U4)
+
+Managed launch now admits only `2.0.26-mkchad.0`, using an explicit selected
+binary with `serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
+uses that same canonical binary as `opencode <caller directory> --server <url>`.
+It never falls back to native daemon discovery, replacement, or a private
+server. The container profile and lifecycle process/listener/TLS ownership
+checks remain authoritative. Raw native service commands are a separate mode.
+Version admission alone is not build-source attestation.
+
+Readiness is an authenticated `GET /api/info`, requiring the pinned version,
+recorded backend PID, paths/URLs, and `capabilities.persistentPty = true`.
+The v1 `healthy:true` response is not readiness evidence. Incompatible info or
+binary families refuse with an actionable diagnostic and do not trigger
+replacement of a recorded live generation. HTTP 401/403, 500 initialization
+failure, malformed JSON, and bounded transport timeout are distinct failures.
+The pinned server returns identical HTTP 503 info bodies while starting and
+stopping: this adapter reports `not-ready` (starting **or** stopping), unless
+a response explicitly identifies the phase. Broker stopping observations
+remain distinct. It does not infer a phase from a version string.
+
+Set a strong `OPENCODE_PASSWORD` before managed launch. The legacy
+`OPENCODE_SERVER_PASSWORD` remains an intentional fallback; the selected value
+is mirrored into both names for existing managed consumers. A non-empty
+`OPENCODE_PASSWORD` wins over the legacy name and the protected file's password.
+V2's Basic username is fixed to `opencode`; any other file/environment username
+is refused. Passwords travel in environment variables and protected curl stdin,
+never argv, machine results, or diagnostics. Missing passwords refuse launch;
+MkChad does not discover a native generated password.
+
+U4 qualifies only the Lua launch/info adapter and isolated native startup and
+attachment. Java's credential-free backend proof remains a separate U5 port;
+v2 TLS/container qualification, comprehensive recovery, editor/CE/control
+ports, adoption/rollback, and live activation are pending. Explicit foreground
+`serve` skips the native service-registration restart-continuity hook; the
+adapter also passes no TUI resume arguments. This qualification uses fresh
+isolated databases and does not qualify persisted-work migration/recovery.
+
 ### Standalone lifecycle command
 
 After installing the Neovim container tools, use the active `neovim.sif` from
@@ -101,7 +139,7 @@ are idempotent when inactive and serialize with lifecycle start and stop.
 
 With `--json`, stdout contains exactly one versioned JSON result and newline.
 Successful healthy results contain only `url`, `transport`, `generation`, the
-live `server_version`, and the active `ca_cert` (or JSON `null` in direct mode);
+live `server_version`, selected canonical `executable`, and the active `ca_cert` (or JSON `null` in direct mode);
 they never contain credentials or config contents. Non-healthy observations may
 include one bounded `diagnostic` object with a stable code and presentation
 message. Status adds `inventory.schema = 1` without changing the top-level
@@ -141,9 +179,9 @@ health without changing lifecycle state.
 
 > **Multi-user host warning:** TLS authenticates the server to clients; it does
 > not authenticate clients and possession of `ca.pem` does not control access.
-> Without a user-supplied password in protected `opencode-server.json` or
-> `OPENCODE_SERVER_PASSWORD`, both the public TLS proxy and the discoverable
-> internal loopback HTTP backend accept requests from other local users. Set a
+> The protected `opencode-server.json` password or `OPENCODE_PASSWORD` (legacy
+> `OPENCODE_SERVER_PASSWORD` fallback) is required for managed v2 launch. Both
+> public TLS and discoverable internal loopback endpoints require it. Set a
 > strong existing password before first use. If the pair is already running,
 > set the password, run `:OpenCodeStop`, restart Neovim when the file changed,
 > and start OpenCode again so both endpoints enforce it.
@@ -167,8 +205,10 @@ New TLS generations use schema 4. They record the broker protocol, protected
 control-socket path and device/inode, plus immutable runtime and launch
 executable identity, exact argv, PID start time, boot identity, listener proof,
 and certificate identity for the broker and backend. Direct HTTP remains schema
-3. Schema 2 and schema 3 TLS records remain supported by their existing exact
-proof route; MkChad does not silently rewrite a healthy pre-broker generation.
+3. Schema 2 and schema 3 TLS records retain their existing exact ownership/stop
+proof route. Reuse additionally requires the pinned v2 authenticated-info
+contract; a v1 generation is refused and must be explicitly stopped before
+launching the selected v2 binary.
 State paths and PIDs are evidence, not authority by themselves: MkChad also
 requires current-user private path checks and exact process, boot, executable,
 argv, listener, certificate, and control-socket evidence before it uses a
@@ -218,8 +258,9 @@ file with mode `0600`. The supported keys are:
 ```
 
 See `opencode-server.example.json` for a template. Non-empty
-`OPENCODE_PORT`, `OPENCODE_SERVER_USERNAME`, and `OPENCODE_SERVER_PASSWORD`
-environment variables override the corresponding file values. `tls_proxy`
+`OPENCODE_PORT` and password environment variables override the corresponding
+file values. `OPENCODE_SERVER_USERNAME` and the file username may only be
+`opencode`; incompatible usernames are refused even if overridden. `tls_proxy`
 accepts only JSON `true` or `false`, defaults to `true` when absent, and has no
 environment override. Settings are process-cached: restart Neovim after changing
 the file. If a shared server is already running, use `:OpenCodeStop` before
@@ -235,8 +276,8 @@ port is occupied and never selects a fallback. Use `:OpenCodeStop` (or
 web clients.
 
 TLS mode binds both ports to loopback. Direct mode binds its one public backend
-port to loopback. Set the config-file password (and optional username), or the
-corresponding environment variables, to enable OpenCode Basic Auth. On a
+port to loopback. Set the config-file password or the corresponding password
+environment variables for required OpenCode Basic Auth. On a
 multi-user TLS host, a strong password remains required because the internal
 backend port is discoverable and directly reachable.
 Credentials sent by managed clients travel only inside CA-pinned TLS on the
@@ -249,7 +290,7 @@ In TLS mode the stable host CA is:
 
 `${XDG_STATE_HOME:-$HOME/.local/state}/mkchad/opencode/<host>/tls/ca.pem`
 
-`opencode attach` receives this path through `NODE_EXTRA_CA_CERTS`, and
+`opencode <directory> --server <url>` receives this path through `NODE_EXTRA_CA_CERTS`, and
 opencode.nvim/curl receive it through protected stdin curl configuration.
 Browsers are not configured automatically: import/trust this CA manually, then
 open the exact HTTPS URL shown by `:OpenCodeInfo`. Keep the CA private to the
@@ -275,7 +316,8 @@ never probe its URL with credentials. Live schema-1 processes are never
 signalable because their records lack the immutable identity required by the
 current lifecycle. Stop a live legacy process through trusted OS process
 accounting; once it is dead, the next lifecycle operation removes its stale
-state and creates a schema-4 TLS generation (or schema-3 direct generation).
+state and attempts a schema-4 TLS generation (or schema-3 direct generation),
+subject to the pinned v2 admission and pending TLS qualification described above.
 
 Schema-2 state created before immutable executable device/inode fields were
 added is malformed and is never used to signal a process. Recovery is bounded:

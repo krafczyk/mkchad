@@ -1,6 +1,8 @@
--- Entry point for mkchad-opencode-server.  It is executed with `nvim -u NONE`
--- by the installed container wrapper and therefore must not load MkChad's
--- init.lua or any plugins.
+--- Standalone lifecycle entrypoint executed with `nvim -u NONE`, without plugins.
+--- Accepts start/status/stop/restart-broker/clear/kill plus --json. Emits one bounded
+--- result, exits 0 for completed observations, 1 for lifecycle refusal, 2 for usage.
+--- Mutating commands delegate owned-process/state effects to lifecycle; status
+--- remains observational. Results expose the selected binary, never credentials.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(source))))
 package.path = vim.fs.joinpath(config_root, "lua", "?.lua") .. ";" .. package.path
@@ -132,6 +134,15 @@ local function result_state(state)
     return nil
   end
   local server_version = state.backend and state.backend.server_version
+  local executable = state.backend and state.backend.executable
+  if
+    not require("mkchad.opencode.protocol").version(server_version)
+    or has_control(executable)
+    or executable:sub(1, 1) ~= "/"
+    or #executable > 4096
+  then
+    return nil
+  end
   if server_version ~= nil and (has_control(server_version) or #server_version > 128) then
     return nil
   end
@@ -141,6 +152,7 @@ local function result_state(state)
     generation = state.generation,
     ca_cert = ca_cert,
     server_version = server_version,
+    executable = executable,
   }
 end
 
