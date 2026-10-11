@@ -22,10 +22,11 @@ The v1 `healthy:true` response is not readiness evidence. Incompatible info or
 binary families refuse with an actionable diagnostic and do not trigger
 replacement of a recorded live generation. HTTP 401/403, 500 initialization
 failure, malformed JSON, and bounded transport timeout are distinct failures.
-The pinned server returns identical HTTP 503 info bodies while starting and
-stopping: this adapter reports `not-ready` (starting **or** stopping), unless
-a response explicitly identifies the phase. Broker stopping observations
-remain distinct. It does not infer a phase from a version string.
+The qualified native server includes `service_starting`, `service_stopping`, or
+`service_failed` in non-ready info responses. A 503 without an explicit code
+remains `not-ready`; transport loss or timeout does not prove a phase. Shutdown
+may close the connection before a stopping response can be delivered. Broker
+stopping observations remain distinct.
 
 Set a strong `OPENCODE_PASSWORD` before managed launch. The legacy
 `OPENCODE_SERVER_PASSWORD` remains an intentional fallback; the selected value
@@ -43,6 +44,17 @@ ports, adoption/rollback, and live activation are pending. Explicit foreground
 `serve` skips the native service-registration restart-continuity hook; the
 adapter also passes no TUI resume arguments. This qualification uses fresh
 isolated databases and does not qualify persisted-work migration/recovery.
+
+The phase-enabled Linux x64 candidate passed the Lua adapter/configuration,
+command, direct lifecycle, contract, state and executable-identity checks. Its
+installed smoke used two real PTY clients on one authenticated backend and
+verified standalone start/reuse/status/identity-safe stop. The executable SHA-256
+is `8e47527a93f7240ce81b83b3a6731f4dc27826292a4f42675534c1734ba4409d`;
+source baseline `1103212a3a48ad777404fed747c43614fe667b01`, build snapshot tree
+`c6865faede9c6b55b8184267f2cb8baa71f9e774`. The owning OpenCode documentation
+records the separate artifact and real HTTP starting/failure evidence. Stopping
+state and response interpretation are tested, but no stopping HTTP body was
+captured during native connection teardown.
 
 ### Standalone lifecycle command
 

@@ -72,8 +72,8 @@ end
 --- @param expected table Recorded backend pid and local CLI version (pid, version).
 --- @param failure string|nil `timeout` or `unavailable` from bounded transport.
 --- @return table|nil info Only a 200 pinned/version/PID/capability-compatible response.
---- @return table detail Stable kind/message; not-ready means starting OR stopping
---- when the pinned server's 503 info response provides no phase discriminator.
+--- @return table detail Stable kind/message; a 503 without an explicit phase code
+--- remains not-ready. Transport failure never proves a lifecycle phase.
 function M.readiness(status, body, expected, failure)
   local function refuse(kind, message)
     return nil, { kind = kind, message = message, status = status }
