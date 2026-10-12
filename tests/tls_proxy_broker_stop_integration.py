@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Broker stop ordering and pidfd-helper failure integration coverage."""
+"""Broker stop ordering, explicit bounded recovery and immutable pidfd evidence.
+
+JAVA and a fresh MKCHAD_TEST_ROOT select provisioned Java and private storage.
+Optional case names run focused failures; without arguments all cases run serially.
+New recovery fixtures pin their backend before failure and clean through that fd.
+"""
 
 import atexit
 import json
@@ -143,14 +148,36 @@ def exchange(control: Path, operation: str, generation: str, *, allow_missing: b
         return json.loads(body)
 
 
-def start_broker(root: Path, helper_mode: str, hook: str | None = None) -> tuple[subprocess.Popen, Path, str, Path, Path]:
+def start_broker(root: Path, helper_mode: str, hook: str | None = None, *,
+                 backend_text: str = BACKEND, real_helper: bool = False,
+                 activate: bool = True, public_port: int | None = None) -> tuple[subprocess.Popen, Path, str, Path, Path]:
+    """Create a private broker fixture and optionally activate its backend.
+
+    root is a fresh absolute Path; helper_mode selects a synthetic helper failure,
+    hook names an enabled scheduling gate, and backend_text supplies fixture source.
+    real_helper uses the production validator with request logging; activate=False
+    returns at control-ready so callers can pin before inducing activation failure.
+    public_port optionally selects an occupied-port fixture. Returns broker Popen,
+    control Path, generation str, CA Path and helper marker Path. Generates private
+    certificates/files and launches processes; setup/activation errors raise.
+    """
     root.mkdir(mode=0o700)
     backend = root / "backend.py"
     helper = root / "helper.py"
     proxy_source = root / "MkChadTlsProxy.java"
     log = root / "backend.log"
-    backend.write_text(BACKEND)
-    helper.write_text(HELPER)
+    backend.write_text(backend_text)
+    if real_helper:
+        helper.write_text((ROOT / 'scripts/opencode_pidfd_signal.py').read_text().replace(
+            '    main()\n',
+            '    import io\n'
+            '    raw = sys.stdin.buffer.read()\n'
+            '    with open(os.environ["MKCHAD_BROKER_HELPER_MARKER"], "a") as out:\n'
+            '        out.write(json.dumps(json.loads(raw)) + "\\n")\n'
+            '    sys.stdin = io.TextIOWrapper(io.BytesIO(raw))\n'
+            '    main()\n'))
+    else:
+        helper.write_text(HELPER)
     proxy_source.write_bytes(PROXY.read_bytes())
     log.touch()
     log.chmod(0o600)
@@ -171,7 +198,7 @@ def start_broker(root: Path, helper_mode: str, hook: str | None = None) -> tuple
         "--state-root", str(root), "--control", str(control), "--generation", generation,
         "--boot-id", Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
         "--backend-executable", str(backend), "--backend-version", "broker-stop-test",
-        "--backend-port", str(free_port()), "--listen-port", str(free_port()),
+        "--backend-port", str(free_port()), "--listen-port", str(public_port or free_port()),
         "--keystore", str(store), "--password-file", str(password), "--max-connections", "8",
         "--backend-log", str(log), "--pidfd-python", str(Path(sys.executable).resolve()), "--pidfd-helper", str(helper),
     ]
@@ -186,6 +213,8 @@ def start_broker(root: Path, helper_mode: str, hook: str | None = None) -> tuple
     except AssertionError:
         stdout, stderr = process.communicate(timeout=1)
         raise AssertionError(f"broker did not bind control: {stdout}{stderr}") from None
+    if not activate:
+        return process, control, generation, ca, marker
     try:
         activation = exchange(control, "activate", generation)
     except OSError:
@@ -470,10 +499,234 @@ def helper_case(root: Path, mode: str, expected_signals: list[str]) -> None:
         pass
 
 
+def retry_case(root: Path, *, failed_activation: bool = False, adopted: bool = False) -> None:
+    """An incomplete hook-bounded stop admits only one explicit retry, on exact authority."""
+    import signal
+    occupied = socket.socket() if failed_activation else None
+    if occupied:
+        occupied.bind(('127.0.0.1', 0))
+        occupied.listen(1)
+    process, control, generation, _, marker = start_broker(
+        root, 'kill', real_helper=True, activate=not failed_activation,
+        public_port=occupied.getsockname()[1] if occupied else None)
+    brokers = [process]
+    backend_fd = None
+    hooks = root / 'hooks'
+    try:
+        if failed_activation:
+            (hooks / 'pidfd-signal.enabled').touch()
+            activation = threading.Thread(target=lambda: exchange(control, 'activate', generation, allow_missing=True))
+            activation.start()
+            wait_for((root / 'backend.pid').exists, 'failed activation backend')
+            backend_pid = int((root / 'backend.pid').read_text())
+            backend_fd = os.pidfd_open(backend_pid)
+            activation.join(8)
+            assert not activation.is_alive()
+            wait_for(lambda: exchange(control, 'status', generation)['phase'] == 'blocked', 'failed cleanup')
+        else:
+            running = exchange(control, 'status', generation)
+        backend_pid = int((root / 'backend.pid').read_text())
+        if backend_fd is None:
+            backend_fd = os.pidfd_open(backend_pid)
+        if adopted:
+            command = list(process.args) + ['--adopt-backend-pid', str(backend_pid),
+                                            '--adopt-backend-start', running['backend']['start_time']]
+            process.kill()
+            process.wait(5)
+            control.unlink()
+            process = subprocess.Popen(command, env=os.environ | {'MKCHAD_BROKER_HELPER_MARKER': str(marker)},
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            brokers.append(process)
+            wait_for(control.exists, 'adopting retry control')
+            assert exchange(control, 'activate', generation)['phase'] == 'running'
+        (hooks / 'pidfd-signal.enabled').touch()
+        (hooks / 'pidfd-signal.reached').unlink(missing_ok=True)
+        first, results = stop_async(control, generation)
+        wait_for(lambda: (hooks / 'pidfd-signal.reached').exists(), 'first stop signal gate')
+        concurrent = exchange(control, 'stop', generation)
+        assert concurrent['phase'] == 'stopping' and not marker.exists(), 'concurrent stop ran another attempt'
+        first.join(8)
+        assert not first.is_alive() and results == [None], results
+        assert process.poll() is None and control.exists()
+        assert exchange(control, 'status', generation)['phase'] == 'stopping'
+        assert exchange(control, 'stop', generation + '-wrong', allow_missing=True) is None
+        resume(hooks, 'pidfd-signal')
+        (hooks / 'terminal-receipt.enabled').touch()
+        retry, retried = stop_async(control, generation)
+        wait_for(lambda: (hooks / 'terminal-receipt.reached').exists(), 'retry terminal receipt gate')
+        time.sleep(0.2)
+        assert process.poll() is None and not control.exists(), 'failed attempt released a later terminal receipt latch'
+        resume(hooks, 'terminal-receipt')
+        retry.join(8)
+        assert not retry.is_alive() and len(retried) == 1, retried
+        stopped = retried[0]
+        assert stopped and stopped['phase'] == 'stopped', f'explicit retry remained incomplete: {stopped}'
+        process.wait(5)
+        assert process.returncode == 0 and not control.exists()
+        wait_for(lambda: not Path(f'/proc/{backend_pid}').exists(), 'retry backend death')
+    finally:
+        if occupied:
+            occupied.close()
+        for broker in brokers:
+            if broker.poll() is None:
+                broker.kill()
+                broker.wait(5)
+        if backend_fd is not None:
+            try:
+                signal.pidfd_send_signal(backend_fd, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.close(backend_fd)
+
+
+def listener_close_case(root: Path) -> None:
+    """Real TERM closes admission but delays exit; escalation must use original identity."""
+    import signal
+    closing_backend = BACKEND.replace('signal.signal(signal.SIGTERM, signal.SIG_IGN)',
+        'signal.signal(signal.SIGTERM, lambda *_: (sock.close(), time.sleep(30)))')
+    process, control, generation, _, _ = start_broker(root, 'kill', backend_text=closing_backend, real_helper=True)
+    running = exchange(control, 'status', generation)
+    backend_fd = os.pidfd_open(running['backend']['pid'])
+    try:
+        stopped = exchange(control, 'stop', generation, allow_missing=True)
+        assert stopped and stopped['phase'] == 'stopped', 'listener closure prevented exact-incarnation escalation'
+        process.wait(5)
+        assert process.returncode == 0 and not control.exists()
+        requests = [json.loads(line) for line in (root / 'helper.marker').read_text().splitlines()]
+        assert [item['signal'] for item in requests] == ['SIGTERM', 'SIGKILL']
+        assert all(item['process'] == running['backend'] for item in requests), 'escalation recaptured process authority'
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(5)
+        try:
+            signal.pidfd_send_signal(backend_fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.close(backend_fd)
+
+
+def uncommitted_adoption_case(root: Path) -> None:
+    """A stop committed during adoption preserves its nontermination decision on retry."""
+    import signal
+    process, control, generation, _, marker = start_broker(root, 'kill', real_helper=True)
+    running = exchange(control, 'status', generation)
+    backend_pid = running['backend']['pid']
+    backend_fd = os.pidfd_open(backend_pid)
+    brokers = [process]
+    hooks = root / 'hooks'
+    try:
+        process.kill()
+        process.wait(5)
+        control.unlink()
+        (hooks / 'activation-commit.enabled').touch()
+        (hooks / 'stop-commit.enabled').touch()
+        command = list(process.args) + ['--adopt-backend-pid', str(backend_pid),
+                                       '--adopt-backend-start', running['backend']['start_time']]
+        process = subprocess.Popen(command, env=os.environ | {'MKCHAD_BROKER_HELPER_MARKER': str(marker)},
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        brokers.append(process)
+        wait_for(control.exists, 'uncommitted adopting control')
+        activation_results = []
+        activation = threading.Thread(target=lambda: activation_results.append(exchange(control, 'activate', generation)))
+        activation.start()
+        wait_for(lambda: (hooks / 'activation-commit.reached').exists(), 'uncommitted adoption gate')
+        first, results = stop_async(control, generation)
+        wait_for(lambda: exchange(control, 'status', generation)['phase'] == 'stopping', 'uncommitted stop commit')
+        resume(hooks, 'activation-commit')
+        wait_for(lambda: (hooks / 'stop-commit.reached').exists(), 'uncommitted stop terminal gate')
+        root.chmod(0o750)
+        resume(hooks, 'stop-commit')
+        first.join(8)
+        activation.join(8)
+        assert not first.is_alive() and not activation.is_alive() and results == [None]
+        root.chmod(0o700)
+        assert exchange(control, 'status', generation)['phase'] == 'stopping'
+        stopped = exchange(control, 'stop', generation)
+        assert stopped and stopped['phase'] == 'stopped', stopped
+        process.wait(5)
+        signal.pidfd_send_signal(backend_fd, 0)
+        assert not marker.exists(), 'uncommitted adoption acquired backend termination authority'
+    finally:
+        root.chmod(0o700)
+        for broker in brokers:
+            if broker.poll() is None:
+                broker.kill()
+                broker.wait(5)
+        try:
+            signal.pidfd_send_signal(backend_fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.close(backend_fd)
+
+
+def changed_backend_case(root: Path) -> None:
+    """Exec changes argv within one birth; retries must refuse rather than recapture it."""
+    import signal
+    changed_backend = BACKEND.replace('while True:\n    client, _ = sock.accept()',
+        'def change():\n'
+        '    while not os.path.exists(os.environ["MKCHAD_BROKER_EXEC_MARKER"]): time.sleep(0.01)\n'
+        '    os.execv(sys.executable, [sys.executable, "-c", "import time; time.sleep(60)"])\n'
+        'threading.Thread(target=change, daemon=True).start()\n'
+        'while True:\n    client, _ = sock.accept()')
+    os.environ['MKCHAD_BROKER_EXEC_MARKER'] = str(root / 'exec')
+    process, control, generation, _, marker = start_broker(
+        root, 'kill', backend_text=changed_backend, real_helper=True)
+    running = exchange(control, 'status', generation)
+    backend_pid = running['backend']['pid']
+    backend_fd = os.pidfd_open(backend_pid)
+    hooks = root / 'hooks'
+    try:
+        (root / 'exec').touch()
+        wait_for(lambda: b'import time; time.sleep(60)' in Path(f'/proc/{backend_pid}/cmdline').read_bytes(), 'backend exec')
+        unhealthy = exchange(control, 'status', generation)
+        assert unhealthy['phase'] == 'unhealthy' and 'backend' not in unhealthy, 'status republished changed backend evidence'
+        (hooks / 'pidfd-signal.enabled').touch()
+        stopper, result = stop_async(control, generation)
+        wait_for(lambda: (hooks / 'pidfd-signal.reached').exists(), 'immutable signal gate')
+        resume(hooks, 'pidfd-signal')
+        stopper.join(8)
+        assert not stopper.is_alive() and result == [None]
+        assert exchange(control, 'stop', generation, allow_missing=True) is None
+        assert exchange(control, 'status', generation)['phase'] == 'stopping'
+        signal.pidfd_send_signal(backend_fd, 0)
+        requests = [json.loads(line) for line in marker.read_text().splitlines()]
+        assert len(requests) == 2 and all(item['process'] == running['backend'] for item in requests)
+        assert all(item['signal'] == 'SIGTERM' for item in requests), 'identity refusal escalated anyway'
+    finally:
+        os.environ.pop('MKCHAD_BROKER_EXEC_MARKER', None)
+        if process.poll() is None:
+            process.kill()
+            process.wait(5)
+        try:
+            signal.pidfd_send_signal(backend_fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.close(backend_fd)
+
+
 def main() -> None:
+    """Run selected or all broker cases serially; assertion failures retain fixtures."""
     if BASE.exists():
         raise AssertionError(f"test root must be fresh: {BASE}")
     BASE.mkdir(parents=True, mode=0o700)
+    selected = sys.argv[1:]
+    if selected:
+        for case in selected:
+            if case == 'retry': retry_case(BASE / case)
+            elif case == 'failed-retry': retry_case(BASE / case, failed_activation=True)
+            elif case == 'adopted-retry': retry_case(BASE / case, adopted=True)
+            elif case == 'listener-close': listener_close_case(BASE / case)
+            elif case == 'uncommitted-adoption': uncommitted_adoption_case(BASE / case)
+            elif case == 'changed-backend': changed_backend_case(BASE / case)
+            else: raise AssertionError(f'unknown focused case: {case}')
+        return
+    retry_case(BASE / 'retry')
+    retry_case(BASE / 'failed-retry', failed_activation=True)
+    retry_case(BASE / 'adopted-retry', adopted=True)
+    listener_close_case(BASE / 'listener-close')
+    uncommitted_adoption_case(BASE / 'uncommitted-adoption')
+    changed_backend_case(BASE / 'changed-backend')
     adoption_case(BASE / "adoption")
     for hook, target in (("accept-return", "/health"), ("relay-registered", "/health"), ("backend-connect", "/health"), ("relay-removal", "/event")):
         race_case(BASE / hook, hook, target)

@@ -74,6 +74,20 @@ local function await(invoke, timeout)
   return unpack(values)
 end
 
+-- A live PID with otherwise exact argv/executable evidence must not acquire the
+-- authority of another process birth (the deterministic PID-reuse analogue).
+local reused_pid = vim.deepcopy(second)
+reused_pid.start_time = tostring(tonumber(second.start_time) + 1)
+assert(not lifecycle.process_identity_is_owned(reused_pid, lifecycle.current_boot_id()))
+local reuse_locked, reuse_lock_err = await(lifecycle.acquire_lock, 3000)
+assert(reuse_locked, reuse_lock_err)
+local reuse_stopped, reuse_stop_err = await(function(done)
+  lifecycle.terminate_process(reused_pid, lifecycle.current_boot_id(), vim.uv.hrtime() + 1000000000, done)
+end, 3000)
+lifecycle.release_lock()
+assert(not reuse_stopped and reuse_stop_err, "mismatched process birth acquired signal authority")
+assert(vim.fn.jobwait({ second_job }, 0)[1] == -1, "PID-reuse refusal signaled the live process")
+
 local locked, lock_err = await(lifecycle.acquire_lock, 3000)
 assert(locked, lock_err)
 local stopped, stop_err = await(function(done)

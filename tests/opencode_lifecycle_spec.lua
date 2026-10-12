@@ -1,4 +1,5 @@
 local config = assert(arg[1], "pass the MkChad config path")
+vim.env.OPENCODE_PASSWORD = "u6-synthetic-lifecycle-password"
 vim.g.mkchad_opencode_test_api = true
 dofile(config)
 local lifecycle = vim.g.mkchad_opencode_test_api
@@ -38,8 +39,9 @@ local fake = vim.fs.joinpath(root, "opencode")
 local request_log = vim.fs.joinpath(root, "requests.log")
 vim.fn.writefile({
   "#!/usr/bin/env python3",
-  "import os, socket, sys, threading, time",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('fake-2'); raise SystemExit(0)",
+  "import base64, json, os, socket, sys, threading, time",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
+  "expected = b'Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode())",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
   "def handle(client):",
@@ -55,12 +57,13 @@ vim.fn.writefile({
   "      head = raw.split(b'\\r\\n\\r\\n', 1)[0]",
   "      target = head.split()[1]",
   "      with open(" .. vim.json.encode(request_log) .. ", 'a') as out: out.write(target.decode('latin1') + '\\n')",
-  "      if b'authorization: basic' in head.lower():",
+  "      authorization = next((line.split(b':', 1)[1].strip() for line in head.split(b'\\r\\n')[1:] if line.lower().startswith(b'authorization:')), b'')",
+  "      if authorization != expected:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
   "      if target == b'/event':",
   '        client.sendall(b\'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nConnection: keep-alive\\r\\n\\r\\ndata: {\\"type\\":\\"server.connected\\"}\\n\\n\')',
   "        while True: time.sleep(1)",
-  '      body = b\'{\\"healthy\\":true,\\"version\\":\\"fake-2\\"}\'',
+  "      body = json.dumps(dict(version='2.0.26-mkchad.0', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
   "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=handle, args=(client,), daemon=True).start()",
@@ -104,8 +107,6 @@ assert(
 )
 vim.notify = inactive_notify
 assert(inactive_info and inactive_info:find("inactive/untrusted", 1, true), inactive_info)
-assert(inactive_info:find("TLS authenticates the OpenCode server, not clients", 1, true), inactive_info)
-assert(inactive_info:find("discoverable internal loopback backend", 1, true), inactive_info)
 assert(lifecycle.read_state() == nil and not vim.uv.fs_stat(lifecycle.paths().tls), "info changed lifecycle state")
 vim.env.OPENCODE_PORT = "invalid"
 local invalid_ok, invalid_err = wait_for(vim.g.opencode_opts.server.ensure, 1000)
@@ -120,12 +121,7 @@ end
 local started, start_err = wait_for(vim.g.opencode_opts.server.ensure)
 vim.notify = startup_notify
 assert(started, start_err)
-local password_warning = false
-for _, message in ipairs(startup_notifications) do
-  password_warning = password_warning
-    or message:find("both the public proxy and discoverable internal loopback backend", 1, true) ~= nil
-end
-assert(password_warning, "no-password startup warning was not shown")
+assert(#startup_notifications == 0, "configured v2 password unexpectedly warned")
 local state, state_status = lifecycle.read_state()
 assert(state and state_status == "valid" and state.schema == 4 and state.transport == "tls-proxy")
 assert(state.url == ("https://127.0.0.1:%d"):format(state.port))
@@ -138,8 +134,8 @@ assert(type(state.proxy.source_dev) == "string" and type(state.proxy.source_ino)
 assert(lifecycle.process_is_owned(state))
 assert(lifecycle.process_listens_on_port(state.proxy.pid, state.port))
 assert(lifecycle.process_listens_on_port(state.backend.pid, state.backend.port))
-assert(tui_command[1] == "opencode" and tui_command[2] == "attach" and tui_command[3] == state.url)
-assert(tui_command[4] == "--dir" and tui_command[5] == vim.fn.getcwd())
+assert(tui_command[1] == state.backend.executable and tui_command[2] == vim.fn.getcwd())
+assert(tui_command[3] == "--server" and tui_command[4] == state.url)
 assert(tui_ca == state.ca_path, "attached TUI did not receive the managed CA")
 
 local state_paths = lifecycle.paths()
@@ -164,8 +160,7 @@ assert(
   "state may contain only the non-secret password path in proxy argv"
 )
 
-local without_ca =
-  vim.fn.system { "curl", "--silent", "--show-error", "--max-time", "2", state.url .. "/global/health" }
+local without_ca = vim.fn.system { "curl", "--silent", "--show-error", "--max-time", "2", state.url .. "/api/info" }
 assert(vim.v.shell_error ~= 0, "curl unexpectedly trusted the private CA")
 local with_ca = vim.fn.system {
   "curl",
@@ -175,9 +170,13 @@ local with_ca = vim.fn.system {
   state.ca_path,
   "--max-time",
   "3",
-  state.url .. "/global/health",
+  state.url .. "/api/info",
 }
-assert(vim.v.shell_error == 0 and with_ca:find("healthy", 1, true), with_ca)
+assert(vim.v.shell_error == 0, with_ca)
+local authenticated_info, authenticated_detail = wait_for(function(done)
+  lifecycle.probe_health(state, done, true)
+end)
+assert(authenticated_info and authenticated_detail.kind == "healthy", vim.inspect(authenticated_detail))
 
 local broker_generation = state.generation
 local broker_proxy_pid, broker_backend_pid = state.proxy.pid, state.backend.pid
@@ -240,7 +239,7 @@ vim.fn.writefile({ vim.json.encode { tls_proxy = true } }, lifecycle.server_conf
 assert(vim.uv.fs_chmod(lifecycle.server_config_path, 384))
 assert(lifecycle.load_server_config())
 
-vim.env.OPENCODE_SERVER_PASSWORD = "wrong-for-fixture"
+vim.env.OPENCODE_PASSWORD = "wrong-for-fixture"
 local public_401 = vim.fn.system {
   "curl",
   "--silent",
@@ -252,7 +251,7 @@ local public_401 = vim.fn.system {
   "%{http_code}",
   "--output",
   "/dev/null",
-  state.url .. "/global/health",
+  state.url .. "/api/info",
 }
 assert(vim.v.shell_error == 0 and public_401 == "401", "public authenticated endpoint did not return 401")
 local internal_401 = vim.fn.system {
@@ -264,13 +263,13 @@ local internal_401 = vim.fn.system {
   "%{http_code}",
   "--output",
   "/dev/null",
-  "http://127.0.0.1:" .. state.backend.port .. "/global/health",
+  "http://127.0.0.1:" .. state.backend.port .. "/api/info",
 }
 assert(vim.v.shell_error == 0 and internal_401 == "401", "direct internal authenticated endpoint did not return 401")
 local auth_ok, auth_err = wait_for(vim.g.opencode_opts.server.ensure, 5000)
 assert(not auth_ok and auth_err:find("authentication failed", 1, true), auth_err)
 assert(lifecycle.read_state().generation == state.generation, "401 replaced the managed pair")
-vim.env.OPENCODE_SERVER_PASSWORD = nil
+vim.env.OPENCODE_PASSWORD = "u6-synthetic-lifecycle-password"
 
 assert(vim.uv.kill(vim.fn.jobpid(tui_job), "sigkill"))
 assert(vim.wait(1000, function()
@@ -363,6 +362,8 @@ local stream_job = vim.fn.jobstart({
   state.ca_path,
   "--max-time",
   "30",
+  "--config",
+  "-",
   state.url .. "/event",
 }, {
   on_stdout = function(_, data)
@@ -372,6 +373,8 @@ local stream_job = vim.fn.jobstart({
   end,
 })
 assert(stream_job > 0)
+vim.fn.chansend(stream_job, 'user = "opencode:' .. vim.env.OPENCODE_PASSWORD .. '"\n')
+vim.fn.chanclose(stream_job, "stdin")
 assert(
   vim.wait(5000, function()
     return table.concat(stream_output, "\n"):find("server.connected", 1, true) ~= nil

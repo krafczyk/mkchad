@@ -1,4 +1,5 @@
 local config = assert(arg[1], "pass the MkChad config path")
+vim.env.OPENCODE_PASSWORD = "u6-synthetic-validation-password"
 vim.g.mkchad_opencode_test_api = true
 dofile(config)
 local lifecycle = vim.g.mkchad_opencode_test_api
@@ -671,6 +672,11 @@ local broker_intent = {
 }
 write_json(paths.launch, broker_intent)
 assert(select(2, lifecycle.read_launch_intent()) == "valid", "exact schema-2 broker intent was rejected")
+local uncovered_intent = table.concat(vim.fn.readfile(paths.launch), "\n")
+local uncovered_stopped, uncovered_err = await(lifecycle.stop_server)
+assert(not uncovered_stopped and uncovered_err:find("unresolved broker launch intent", 1, true), uncovered_err)
+assert(table.concat(vim.fn.readfile(paths.launch), "\n") == uncovered_intent, "uncovered broker stop changed authority")
+assert(vim.uv.fs_stat("/proc/" .. vim.fn.getpid()), "uncovered broker stop signaled the test process")
 local malformed_intent = vim.deepcopy(broker_intent)
 malformed_intent.backend.log = paths.proxy_log
 write_json(paths.launch, malformed_intent)

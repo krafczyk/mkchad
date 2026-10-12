@@ -4,6 +4,9 @@
 --- Mutating operations own detached processes/state under the lifecycle fence;
 --- status is observational. Authenticated v2 info supplements, never substitutes
 --- for, process/listener/TLS identity. Credentials never enter launch argv/results.
+--- Stop authority covers recorded roles, not arbitrary PTY/tool descendants;
+--- schema-4 shutdown remains broker-owned; a completed partial attempt preserves
+--- authority for a subsequent explicit bounded stop of the same generation.
 local uv = vim.uv
 local config_source = vim.fn.fnamemodify(debug.getinfo(1, "S").source:gsub("^@", ""), ":p")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config_source)))
@@ -5894,9 +5897,10 @@ local function stop_shared_server()
       release_lock()
       close_local_tui()
       if intent_status ~= "missing" then
+        local role = intent and (intent.schema == 2 and "broker" or intent.role)
         notify(
           intent
-              and ("Refusing stop without signal authority for unresolved " .. intent.role .. " launch intent " .. intent.generation .. (intent.pid and (" recording PID " .. intent.pid) or "") .. "; use trusted OS process accounting and remove " .. paths().launch .. " only after the role is confirmed dead")
+              and ("Refusing stop without signal authority for unresolved " .. role .. " launch intent " .. intent.generation .. (intent.pid and (" recording PID " .. intent.pid) or "") .. "; use trusted OS process accounting and remove " .. paths().launch .. " only after the role is confirmed dead")
             or ("Malformed launch intent requires manual inspection: " .. paths().launch),
           vim.log.levels.WARN
         )
@@ -6920,6 +6924,15 @@ function test_hooks.kill_server(callback)
   end)
 end
 
+--- Stop the recorded managed generation, or report a bounded ownership refusal.
+--- @param callback fun(stopped:boolean, message:string) Receives success only after
+--- verified terminal cleanup or an inactive result; concurrent reports and
+--- uncovered legacy/broker launch intents return false with accounting guidance.
+--- Acquires the lifecycle fence, removes only matching terminal metadata and may
+--- close this caller's local TUI. Unresolved authority is preserved; no native
+--- PID-only stop, recursive descendant signaling or execution replay is performed.
+--- A completed incomplete broker attempt can resume on a later explicit call;
+--- the broker serializes attempts and retains the original adoption policy.
 local function stop_server(callback)
   if lifecycle_reporter then
     callback(false, "another lifecycle result is pending")

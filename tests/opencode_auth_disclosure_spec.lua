@@ -157,6 +157,23 @@ local ok, err = xpcall(function()
   local healthy, detail = await(function(done)
     lifecycle.managed_state_if_healthy(state, nil, done)
   end)
+  if candidate and not healthy then
+    local subsequent, subsequent_detail = await(function(done)
+      lifecycle.probe_health(state, done, true)
+    end)
+    local current = lifecycle.read_state()
+    local diagnostic = {
+      detail = detail,
+      subsequent_detail = subsequent_detail,
+      subsequently_healthy = subsequent ~= nil,
+      same_generation = current and current.generation == state.generation or false,
+      generation = state.generation,
+      backend_pid = state.backend.pid,
+      proxy_pid = state.proxy and state.proxy.pid,
+    }
+    assert_absent("restored-password diagnostic", vim.json.encode(diagnostic))
+    vim.fn.writefile({ vim.json.encode(diagnostic) }, vim.fs.joinpath(vim.fn.getcwd(), "readiness-refusal.json"))
+  end
   assert(
     healthy and detail.kind == "healthy",
     "authenticated v2 info did not prove readiness (" .. tostring(detail and detail.kind) .. ")"

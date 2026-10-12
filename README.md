@@ -40,9 +40,10 @@ MkChad does not discover a native generated password.
 U4 qualifies the Lua launch/info adapter and isolated native startup and
 attachment. U5 additionally qualifies the credential-free Java connection proof,
 CA-pinned authenticated info and explicit native TUI attachment through the host
-TLS broker. Container qualification, comprehensive recovery, editor/CE/control
-ports, adoption/rollback, and live activation are pending. Explicit foreground
-`serve` skips the native service-registration restart-continuity hook; the
+TLS broker. U6's bounded native lifecycle proof passed as described below;
+container qualification, editor/CE/control ports, adoption/rollback, and live
+activation are pending. Explicit foreground `serve` skips the native
+service-registration restart-continuity hook; the
 adapter also passes no TUI resume arguments. This qualification uses fresh
 isolated databases and does not qualify persisted-work migration/recovery.
 
@@ -102,9 +103,88 @@ did not retain the failure kind; it now includes that diagnostic. Four complete
 native TLS/direct reruns, forty rejected/restored-password probe pairs, and the
 standalone TLS smoke subsequently passed without weakening assertions or adding
 retries. The observed impact is a failed readiness observation; its cause and
-occurrence likelihood remain unestablished. U6 carries the investigation: if it
-recurs, capture the refusal kind and unchanged generation's subsequent health
-before teardown. This observation is not described as fixed.
+occurrence likelihood remain unestablished. The native disclosure assertion now
+retains `readiness-refusal.json` on recurrence: the original kind/diagnostic,
+one subsequent authenticated probe of the same generation, and its backend/broker
+PIDs before teardown. This diagnostic probe does not retry or relax the failed
+assertion. U6's authoritative native process proof passed ten rejected/restored
+password pairs on one native TLS generation. The original observation remains
+**P2 unresolved**; neither those passes nor storage-related failures establish its
+cause or likelihood.
+
+### Lifecycle qualification (U6)
+
+MkChad's stop authority is the recorded backend and TLS broker, verified by
+process birth, executable/source identity and broker control authority. It never
+recursively signals a process tree or uses native PID-only stop. Broker-only
+replacement must retain the backend identity; an unverifiable or incomplete stop
+preserves authority. Once an incomplete bounded broker stop attempt has finished,
+another explicit `stop` can resume that same generation; concurrent requests
+observe `stopping` while one attempt is active. No automatic retry is scheduled.
+The committed adoption decision survives retries: an uncommitted adopted backend
+is left alive, while a fully running adopted backend retains its termination
+obligation. TERM and escalation use the original immutable process evidence,
+validated after each pidfd-open, so a closing backend listener cannot prevent
+safe escalation or authorize a different incarnation. The terminal receipt is
+written only after relay quiescence, required backend death and matching control
+removal; a failed attempt does not release the receipt latch for a later attempt.
+Status observes without service creation or authority mutation.
+Native terminal/background-job survival and interrupted-work replay are checked
+with actual processes, not mocked stop acknowledgments. Graceful foreground
+`serve` shutdown closed the ordinary PTY and
+its native persistent-terminal daemon/terminal. Independently detached background
+work, and shell work orphaned by backend SIGKILL, survived outside MkChad's
+recorded-role authority. Account for that work explicitly; server stop is not a
+recursive process-tree cleanup command.
+
+`tests/opencode_v2_process_tree_spec.py --native /absolute/path/to/opencode`
+bootstraps private HOME/XDG/cache/tmp roots and an explicit fresh database,
+checks the candidate SHA-256, then drives `tests/opencode_v2_process_tree_spec.lua`.
+It uses a deterministic local provider and blocking shell/PTY fixtures, checks
+concurrent managers, selective role death, broker-only replacement, status and
+restart replay counts, and retains evidence under
+`/tmp/mkchad-v1/opencode-v2-port/u6/`. Fixture cleanup uses captured pidfds for
+its own descendants, separately from production lifecycle authority.
+`MKCHAD_PROCESS_TEST_ROOT` can select an explicitly authorized absolute task root;
+all fixture runtime storage follows it. Serialized role births must match before
+capturing or descending, and child capture retains verified parent/child birth
+associations. Selective role-death injections use the lifecycle fence and existing
+identity-checked pidfd helper; descendant cleanup uses only retained pidfds. The
+proof fails with retained evidence if any intended native role or descendant lacks
+a safe capture.
+
+The initial lifecycle, startup-race and state-validation fixtures were updated
+to the declared v2 password/version/info contract; partial-stop and identity
+checks also passed. An uncovered schema-2 broker launch intent now returns the
+bounded `launch_intent_blocked` refusal with broker accounting guidance, instead
+of throwing while formatting a legacy-only `role` field. The intent remains
+unchanged and supplies no signal authority. A failing-before-fix state-validation
+regression covers this path.
+The complete nominal native process proof subsequently passed:
+two concurrent managers selected one generation, selective role death preserved
+authority, broker-only replacement preserved the backend, status was observational,
+and restart made no additional provider requests, shell executions or terminal
+creations. All captured fixture processes were confirmed dead after exact cleanup.
+
+Coordinator verification on the current U6 code passed all twelve affected
+subsystem commands, focused capture/recovery checks, and the complete installed
+native process proof. Every intended process was captured and every captured
+process was dead after exact fixture cleanup; managed status was inactive.
+Independent coordinator identity/pidfd accounting also resolved the early unpinned
+fixture. These are isolated native results for the candidate identified above;
+matching version strings do not establish that current source is the installed
+artifact. Code review and scoped formatting/syntax checks also passed. U7 container
+proof is outstanding, so this does not complete S2.
+
+Earlier quota/storage failures included `EDQUOT`, SQLite disk-I/O failure and a
+native PTY shared-library loading failure. One failed generation retained a
+control-ready broker with persistent `stopping` receipts: a historical **P1
+broker-stop wedge**. Deterministic red/green regressions and the authoritative
+focused/subsystem/native proofs verify fixes for permanent refusal after an
+incomplete stop and listener-close escalation failure. They cover failed
+activation, concurrent stops, receipt ordering, both adopted-backend policies and
+changed-process refusal. The historical SQLite/quota trigger cause and occurrence
+likelihood on other generations are not newly established.
 
 ### Standalone lifecycle command
 
@@ -366,12 +446,14 @@ setting, and browser bookmarks change scheme between `https://` and `http://`.
 After updating a mounted OpenCode runtime, inspect the version mismatch in
 `:OpenCodeInfo`, run `:OpenCodeStop`, then use OpenCode again to launch the new
 executable. Detached-child persistence depends on the SingularityCE/Apptainer
-runtime; a killed proxy or backend is recovered on the next OpenCode operation.
-When a TLS proxy dies, existing clients disconnect; `:OpenCodeInfo` remains
-observational and reload does not restart it. The next ensuring action stops the
-freshly verified surviving backend and replaces the TLS generation. `:OpenCodeStop`
-performs that verified partial cleanup without starting a replacement. Multiple
-attached TUIs using the same directory remain an OpenCode limitation.
+runtime. When a schema-4 TLS broker dies, existing clients disconnect;
+`:OpenCodeInfo` and reload remain observational. Ordinary ensuring actions and
+`:OpenCodeStop` refuse a dead-broker/live-backend generation and preserve its
+authority. Explicit `restart-broker` may adopt the exact surviving backend after
+process and control accounting. A live broker with a dead backend requires an
+explicit `:OpenCodeStop` before starting a new generation. These lifecycle actions
+never automatically replay interrupted provider or tool work. Multiple attached
+TUIs using the same directory remain an OpenCode limitation.
 
 Persisted schema-1 HTTP state is treated as legacy. Diagnostics label it and
 never probe its URL with credentials. Live schema-1 processes are never

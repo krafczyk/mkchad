@@ -56,6 +56,9 @@ import javax.net.ssl.SSLSocket;
  * Its fixed credential-free v2 info probe establishes a reusable connection,
  * not application authentication or readiness. Client credentials are forwarded
  * only after TLS and exact process/established-socket proof; they are not logged.
+ * An incomplete bounded stop retains control authority for a subsequent explicit
+ * stop. Attempts are serialized and retain the committed adopted-backend policy
+ * and original process evidence; stopping never retries or replays in background.
  */
 public final class MkChadTlsProxy {
   private static final byte[] PREFLIGHT = (
@@ -138,6 +141,43 @@ public final class MkChadTlsProxy {
 
   private record ControlRequest(String operation, String generation, String nonce) {}
 
+  private record ManagedBackend(ProcessHandle process, String receipt) {}
+
+  private static final class StopAttempt {
+    private boolean active;
+    private boolean terminateBackend;
+
+    private synchronized boolean begin(AtomicReference<BrokerPhase> phase, boolean adopting) {
+      if (active) {
+        return false;
+      }
+      while (true) {
+        BrokerPhase current = phase.get();
+        if (current == BrokerPhase.STOPPED) {
+          return false;
+        }
+        if (current == BrokerPhase.STOPPING) {
+          active = true;
+          return true;
+        }
+        if (phase.compareAndSet(current, BrokerPhase.STOPPING)) {
+          // Freeze this decision at commit, not from the phase seen by a retry.
+          terminateBackend = !adopting || current == BrokerPhase.RUNNING;
+          active = true;
+          return true;
+        }
+      }
+    }
+
+    private synchronized boolean terminateBackend() {
+      return terminateBackend;
+    }
+
+    private synchronized void finish() {
+      active = false;
+    }
+  }
+
   private enum BrokerPhase {
     CONTROL_READY("control-ready"),
     ACTIVATING("activating"),
@@ -167,8 +207,9 @@ public final class MkChadTlsProxy {
    *     credentials privately through the environment.
    * @throws Exception if options, certificate material, or ownership evidence
    *     are invalid, or a required listener/control operation fails. Relay and
-   *     broker modes bind loopback listeners and run until committed stop or
-   *     process termination; validation returns without starting a backend.
+   *     broker modes bind loopback listeners and run until terminal stop or
+   *     process termination. An incomplete broker stop preserves private control
+   *     for a later explicit bounded attempt; validation starts no backend.
    */
   public static void main(String[] args) throws Exception {
     if (args.length == 8
@@ -452,7 +493,8 @@ public final class MkChadTlsProxy {
     requireRegularFile(config.pidfdHelper());
     BrokerAuthority authority = captureBrokerAuthority(config);
     AtomicReference<BrokerPhase> phase = new AtomicReference<>(BrokerPhase.CONTROL_READY);
-    AtomicReference<ProcessHandle> backend = new AtomicReference<>();
+    AtomicReference<ManagedBackend> backend = new AtomicReference<>();
+    StopAttempt stopAttempt = new StopAttempt();
     AtomicReference<BrokerTlsService> service = new AtomicReference<>();
     AtomicBoolean activationInFlight = new AtomicBoolean();
     CountDownLatch activationDone = new CountDownLatch(1);
@@ -492,6 +534,7 @@ public final class MkChadTlsProxy {
               control,
               phase,
               backend,
+              stopAttempt,
               service,
               activationInFlight,
               activationDone,
@@ -501,7 +544,7 @@ public final class MkChadTlsProxy {
           close(channel);
         }
       }
-      if (phase.get() == BrokerPhase.STOPPING || phase.get() == BrokerPhase.STOPPED) {
+      if (phase.get() == BrokerPhase.STOPPED) {
         terminalReceiptWritten.await(CONTROL_DEADLINE_NANOS, TimeUnit.NANOSECONDS);
       }
     } finally {
@@ -516,7 +559,8 @@ public final class MkChadTlsProxy {
       FileIdentity root,
       FileIdentity control,
       AtomicReference<BrokerPhase> phase,
-      AtomicReference<ProcessHandle> backend,
+      AtomicReference<ManagedBackend> backend,
+      StopAttempt stopAttempt,
       AtomicReference<BrokerTlsService> service,
       AtomicBoolean activationInFlight,
       CountDownLatch activationDone,
@@ -549,23 +593,26 @@ public final class MkChadTlsProxy {
           return;
         }
         current = BrokerPhase.ACTIVATING;
-      } else if (request.operation().equals("stop") && beginStop(phase)) {
-        boolean terminateManagedBackend = config.adoptedBackendPid() == null || current == BrokerPhase.RUNNING;
-        completeStop(
-            config,
-            authority,
-            root,
-            control,
-            phase,
-            backend,
-            service,
-            activationInFlight,
-            activationDone,
-            controlListener,
-            request,
-            channel,
-            terminateManagedBackend,
-            terminalReceiptWritten);
+      } else if (request.operation().equals("stop") && stopAttempt.begin(phase, config.adoptedBackendPid() != null)) {
+        try {
+          completeStop(
+              config,
+              authority,
+              root,
+              control,
+              phase,
+              backend,
+              service,
+              activationInFlight,
+              activationDone,
+              controlListener,
+              request,
+              channel,
+              stopAttempt.terminateBackend(),
+              terminalReceiptWritten);
+        } finally {
+          stopAttempt.finish();
+        }
         return;
       }
       String response = controlResponse(
@@ -573,22 +620,6 @@ public final class MkChadTlsProxy {
       writeControlResponse(channel, response, deadline);
     } catch (IOException ignored) {
       // Invalid, incomplete, and overloaded exchanges are deliberately non-mutating.
-    }
-  }
-
-  private static boolean beginStop(AtomicReference<BrokerPhase> phase) {
-    while (true) {
-      BrokerPhase current = phase.get();
-      if (current == BrokerPhase.STOPPING || current == BrokerPhase.STOPPED) {
-        return false;
-      }
-      if (!Set.of(BrokerPhase.CONTROL_READY, BrokerPhase.ACTIVATING, BrokerPhase.ACTIVATION_FAILED,
-          BrokerPhase.RUNNING, BrokerPhase.UNHEALTHY, BrokerPhase.BLOCKED).contains(current)) {
-        return false;
-      }
-      if (phase.compareAndSet(current, BrokerPhase.STOPPING)) {
-        return true;
-      }
     }
   }
 
@@ -692,7 +723,7 @@ public final class MkChadTlsProxy {
       BrokerConfig config,
       BrokerAuthority authority,
       AtomicReference<BrokerPhase> phase,
-      AtomicReference<ProcessHandle> backend,
+      AtomicReference<ManagedBackend> backend,
       AtomicReference<BrokerTlsService> service,
       AtomicBoolean activationInFlight,
       CountDownLatch activationDone) {
@@ -722,10 +753,13 @@ public final class MkChadTlsProxy {
         started = child.toHandle();
         backendStart = processStart(Path.of("/proc", Long.toString(started.pid()), "stat"));
       }
-      backend.set(started);
+      backend.set(new ManagedBackend(started, null));
       Config tls = new Config(config.listenPort(), config.backendPort(), started.pid(), backendStart, config.bootId(),
           config.keyStore(), config.passwordFile(), config.maxConnections());
       requireLinuxEvidence(tls);
+      String receipt = backendReceipt(started.pid(), config, authority, false);
+      requireLinuxEvidence(tls);
+      backend.set(new ManagedBackend(started, receipt));
       waitForListener(tls, System.nanoTime() + CONTROL_DEADLINE_NANOS);
       if (phase.get() != BrokerPhase.ACTIVATING) {
         return;
@@ -734,6 +768,7 @@ public final class MkChadTlsProxy {
       service.set(startedService);
       startedService.start();
       waitForOwnedListener(tls.listenPort(), ProcessHandle.current().pid(), System.nanoTime() + CONTROL_DEADLINE_NANOS);
+      testHook("activation-commit");
       phase.compareAndSet(BrokerPhase.ACTIVATING, BrokerPhase.RUNNING);
     } catch (Exception failure) {
       if (phase.get() == BrokerPhase.ACTIVATING) {
@@ -754,17 +789,17 @@ public final class MkChadTlsProxy {
   private static boolean cleanupFailedActivation(
       BrokerConfig config,
       BrokerAuthority authority,
-      ProcessHandle backend,
+      ManagedBackend backend,
       BrokerTlsService service,
       boolean terminateBackend) {
     try {
       if (service != null) {
         service.quiesce();
       }
-      if (terminateBackend && backend != null && backend.isAlive()) {
-        terminateBackend(backend, config, authority, false, System.nanoTime() + CONTROL_DEADLINE_NANOS);
+      if (terminateBackend && backend != null && backend.process().isAlive()) {
+        terminateBackend(backend, config, authority, System.nanoTime() + CONTROL_DEADLINE_NANOS);
       }
-      return !terminateBackend || backend == null || !backend.isAlive();
+      return !terminateBackend || backend == null || !backend.process().isAlive();
     } catch (Exception failure) {
       return false;
     }
@@ -776,7 +811,7 @@ public final class MkChadTlsProxy {
       FileIdentity root,
       FileIdentity control,
       AtomicReference<BrokerPhase> phase,
-      AtomicReference<ProcessHandle> backend,
+      AtomicReference<ManagedBackend> backend,
       AtomicReference<BrokerTlsService> service,
       AtomicBoolean activationInFlight,
       CountDownLatch activationDone,
@@ -798,49 +833,58 @@ public final class MkChadTlsProxy {
       if (publicService != null) {
         publicService.quiesce();
       }
-      ProcessHandle child = backend.get();
-      if (terminateManagedBackend && child != null && child.isAlive()) {
+      ManagedBackend child = backend.get();
+      if (terminateManagedBackend && child != null && child.process().isAlive()) {
         terminateBackend(
-            child, config, authority, publicService != null, System.nanoTime() + CONTROL_DEADLINE_NANOS);
+            child, config, authority, System.nanoTime() + CONTROL_DEADLINE_NANOS);
       }
-      if (terminateManagedBackend && child != null && child.isAlive()) {
+      if (terminateManagedBackend && child != null && child.process().isAlive()) {
         return;
       }
+      testHook("stop-commit");
       if (!root.equals(requirePrivateDirectory(config.stateRoot()))
           || !control.equals(requirePrivateSocket(config.control()))) {
         return;
       }
-      close(controlListener.get());
       if (!Files.deleteIfExists(config.control())) {
         return;
       }
       phase.set(BrokerPhase.STOPPED);
+      close(controlListener.get());
+      testHook("terminal-receipt");
       writeControlResponse(channel, controlResponse(request, BrokerPhase.STOPPED, config, authority, control, child),
           System.nanoTime() + CONTROL_DEADLINE_NANOS);
     } catch (Exception ignored) {
       // A committed stop leaves authority intact unless all terminal proof succeeds.
     } finally {
-      terminalReceiptWritten.countDown();
+      if (phase.get() == BrokerPhase.STOPPED) {
+        terminalReceiptWritten.countDown();
+      }
     }
   }
 
   private static void terminateBackend(
-      ProcessHandle backend, BrokerConfig config, BrokerAuthority authority, boolean requireListener, long deadline)
+      ManagedBackend backend, BrokerConfig config, BrokerAuthority authority, long deadline)
       throws IOException {
+    if (backend.receipt() == null) {
+      throw new IOException("backend immutable process evidence is unavailable");
+    }
+    // TERM may close the listener before exit. Every dispatch validates the same
+    // birth/argv/executable evidence after pidfd-open, including explicit retries.
     invokePidfdHelper(
-        backendReceipt(backend.pid(), config, authority, requireListener), config, authority, "SIGTERM", deadline);
+        backend.receipt(), config, authority, "SIGTERM", deadline);
     long killAt = Math.min(deadline, System.nanoTime() + PIDFD_TERM_GRACE_NANOS);
-    while (backend.isAlive() && System.nanoTime() < killAt) {
+    while (backend.process().isAlive() && System.nanoTime() < killAt) {
       sleepBriefly();
     }
-    if (backend.isAlive()) {
+    if (backend.process().isAlive()) {
       invokePidfdHelper(
-          backendReceipt(backend.pid(), config, authority, requireListener), config, authority, "SIGKILL", deadline);
-      while (backend.isAlive() && System.nanoTime() < deadline) {
+          backend.receipt(), config, authority, "SIGKILL", deadline);
+      while (backend.process().isAlive() && System.nanoTime() < deadline) {
         sleepBriefly();
       }
     }
-    if (backend.isAlive()) {
+    if (backend.process().isAlive()) {
       throw new IOException("backend did not exit after pidfd signal");
     }
   }
@@ -1252,16 +1296,20 @@ public final class MkChadTlsProxy {
       BrokerConfig config,
       BrokerAuthority authority,
       FileIdentity control,
-      ProcessHandle backend) {
+      ManagedBackend backend) {
     BrokerPhase responsePhase = phase;
     String backendReceipt = null;
     String error = null;
     if (phase == BrokerPhase.RUNNING && backend != null) {
       try {
         requireBrokerSelf(config, authority, true);
-        backendReceipt = backendReceipt(backend.pid(), config, authority, true);
+        backendReceipt = backendReceipt(backend.process().pid(), config, authority, true);
+        if (!backendReceipt.equals(backend.receipt())) {
+          throw new IOException("backend immutable process identity changed");
+        }
       } catch (IOException failure) {
         // The broker remains live, but its recorded child is no longer exact.
+        backendReceipt = null;
         responsePhase = BrokerPhase.UNHEALTHY;
         error = "backend-evidence-lost";
       }

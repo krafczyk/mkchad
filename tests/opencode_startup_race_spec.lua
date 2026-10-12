@@ -1,4 +1,5 @@
 local config = assert(arg[1], "pass the MkChad config path")
+vim.env.OPENCODE_PASSWORD = "must-not-reach-startup-race-listener"
 vim.g.mkchad_opencode_test_api = true
 local server_config = arg[2]
 if server_config then
@@ -33,7 +34,7 @@ local request_record = vim.fs.joinpath(lifecycle.paths().root, "health-requested
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import os, pathlib, subprocess, sys, time",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('fake'); raise SystemExit(0)",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
   "pathlib.Path('" .. pid_record .. "').write_text(str(os.getpid()))",
   "source = 'import pathlib,socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind((\"127.0.0.1\",int(sys.argv[1]))); s.listen(); c,a=s.accept(); pathlib.Path(sys.argv[2]).write_bytes(c.recv(4096)); c.sendall(b\"HTTP/1.1 200 OK\\r\\nContent-Length: 16\\r\\n\\r\\n{\\\"healthy\\\":true}\"); c.close()'",
   "responder = subprocess.Popen([sys.executable, '-c', source, sys.argv[-1], '" .. request_record .. "'])",
