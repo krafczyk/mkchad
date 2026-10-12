@@ -53,10 +53,13 @@ import javax.net.ssl.SSLSocket;
 /**
  * A loopback TLS broker that launches or explicitly adopts one verified backend
  * and proves ownership of every relayed backend socket.
+ * Its fixed credential-free v2 info probe establishes a reusable connection,
+ * not application authentication or readiness. Client credentials are forwarded
+ * only after TLS and exact process/established-socket proof; they are not logged.
  */
 public final class MkChadTlsProxy {
   private static final byte[] PREFLIGHT = (
-      "GET /global/health HTTP/1.1\r\n"
+      "GET /api/info HTTP/1.1\r\n"
           + "Host: 127.0.0.1\r\n"
           + "Accept: application/json\r\n"
           + "Connection: keep-alive\r\n\r\n")
@@ -154,6 +157,19 @@ public final class MkChadTlsProxy {
 
   private MkChadTlsProxy() {}
 
+  /**
+   * Run the loopback TLS relay, private lifecycle broker, or keystore validator.
+   *
+   * @param args mode and paired options: ports and immutable backend identity for
+   *     relay mode; protected state/control paths and selected executable for
+   *     broker mode; keystore/password-file/CA paths for validation. Password
+   *     values must never be arguments. Broker children inherit application
+   *     credentials privately through the environment.
+   * @throws Exception if options, certificate material, or ownership evidence
+   *     are invalid, or a required listener/control operation fails. Relay and
+   *     broker modes bind loopback listeners and run until committed stop or
+   *     process termination; validation returns without starting a backend.
+   */
   public static void main(String[] args) throws Exception {
     if (args.length == 8
         && args[0].equals("--validate-keystore")
@@ -1498,6 +1514,7 @@ public final class MkChadTlsProxy {
     }
     String text = header.toString(StandardCharsets.ISO_8859_1);
     String[] lines = text.substring(0, text.length() - 4).split("\\r\\n", -1);
+    // A v2 401 is a usable credential-free connection, never readiness evidence.
     if (lines.length == 0 || !lines[0].matches("HTTP/1\\.[01] (200|401)( .*)?")) {
       throw new IOException("backend preflight returned an unsupported status");
     }

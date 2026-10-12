@@ -1,5 +1,6 @@
 local config = assert(arg[1], "pass the MkChad config path")
 vim.g.mkchad_opencode_test_api = true
+vim.g.mkchad_opencode_test_server_config = vim.fs.joinpath(assert(vim.env.XDG_CONFIG_HOME), "absent-server.json")
 dofile(config)
 local lifecycle = vim.g.mkchad_opencode_test_api
 local paths = assert(lifecycle.ensure_state_dir())

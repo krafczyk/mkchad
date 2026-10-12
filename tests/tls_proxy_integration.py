@@ -14,7 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 PROXY = ROOT / "java" / "MkChadTlsProxy.java"
 PLUGIN = Path(os.environ.get("OPENCODE_NVIM_ROOT", ROOT.parent / "opencode.nvim"))
-BASE = Path(os.environ.get("MKCHAD_TLS_TEST_ROOT", "/tmp/opencode-mkchad/tls-proxy"))
+BASE = Path(os.environ.get("MKCHAD_TLS_TEST_ROOT", "/tmp/mkchad-v1/opencode-v2-port/u5/tls-proxy"))
 JAVA = os.environ.get("JAVA", "java")
 KEYTOOL = os.environ.get("KEYTOOL", str(Path(JAVA).parent / "keytool"))
 PASSWORD = "test-password-file-only"
@@ -46,8 +46,18 @@ while True:
       with open(log, "a") as out: out.write(json.dumps({"head": head.decode("latin1"), "body": body[:length].decode("latin1")}) + "\n")
       target = head.split()[1]
       request_count += 1
+      if request_count == 1 and target != b"/api/info":
+        client.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"); break
       if mode == "preflight-401" and request_count == 1:
+        client.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: keep-alive\r\n\r\nUnauthorized"); continue
+      if mode == "unauthorized":
         client.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"); continue
+      if mode == "duplicate-length":
+        client.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"); break
+      if mode == "truncated-body":
+        client.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\n\r\nshort"); break
+      if mode == "not-ready":
+        client.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"); break
       if mode == "chunked":
         client.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n0\r\n\r\n"); break
       if mode == "close":
@@ -190,23 +200,9 @@ def main() -> None:
         relay = proxy(root, public, internal, service, store)
         try:
             wait_port(public)
-            attach_env = os.environ.copy()
-            attach_env.pop("OPENCODE_SERVER_PASSWORD", None)
-            attach_env.pop("OPENCODE_SERVER_USERNAME", None)
-            attach_env["NODE_EXTRA_CA_CERTS"] = str(ca)
-            attach = subprocess.run(
-                ["timeout", "5", "opencode", "attach", f"https://127.0.0.1:{public}", "--dir", str(root)],
-                env=attach_env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            assert attach.returncode in (0, 1, 124), attach.returncode
-            assert len(records(log)) >= 2, "installed opencode attach did not reach the backend through NODE_EXTRA_CA_CERTS"
-
-            no_ca = subprocess.run(["curl", "--silent", "--show-error", "--max-time", "2", f"https://127.0.0.1:{public}/global/health"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            no_ca = subprocess.run(["curl", "--silent", "--show-error", "--max-time", "2", f"https://127.0.0.1:{public}/api/info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             assert no_ca.returncode != 0, "curl trusted the private CA without an explicit CA"
-            with_ca = subprocess.run(["curl", "--silent", "--show-error", "--cacert", str(ca), "--max-time", "3", f"https://127.0.0.1:{public}/global/health"], capture_output=True)
+            with_ca = subprocess.run(["curl", "--silent", "--show-error", "--cacert", str(ca), "--max-time", "3", f"https://127.0.0.1:{public}/api/info"], capture_output=True)
             assert with_ca.returncode == 0 and b"healthy" in with_ca.stdout
 
             subprocess.run(
@@ -224,7 +220,7 @@ def main() -> None:
             sse = tls_request(ca, public, b"GET /event HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n", read_until=b"server.heartbeat")
             assert b"server.connected" in sse and b"server.heartbeat" in sse
 
-            health = b"GET /global/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            health = b"GET /api/info HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 results = list(pool.map(lambda _: tls_request(ca, public, health), range(24)))
             assert all(b"healthy" in response for response in results)
@@ -240,10 +236,22 @@ def main() -> None:
                 assert b"healthy" in tls_request(ca, auth_public, request)
                 auth_records = records(auth_log)
                 assert len(auth_records) == 2
+                assert auth_records[0]["head"].startswith("GET /api/info ")
                 assert "Authorization:" not in auth_records[0]["head"]
                 assert "Authorization: Basic credential" in auth_records[1]["head"]
             finally:
                 stop(auth_proxy); stop(auth_backend)
+
+            rejected_internal, rejected_public = free_port(), free_port()
+            rejected_backend, rejected_log = backend(root, rejected_internal, "unauthorized", "unauthorized")
+            rejected_proxy = proxy(root, rejected_public, rejected_internal, rejected_backend, store)
+            try:
+                wait_port(rejected_public)
+                rejected = tls_request(ca, rejected_public, request, read_until=b"\r\n\r\n")
+                assert rejected.startswith(b"HTTP/1.1 401"), "proved connection bypassed application authentication"
+                assert len(records(rejected_log)) == 2, "401 connection proof did not relay exactly one application request"
+            finally:
+                stop(rejected_proxy); stop(rejected_backend)
 
             replacement_port, mismatch_public = free_port(), free_port()
             replacement, replacement_log = backend(root, replacement_port, "replacement-before")
@@ -257,7 +265,7 @@ def main() -> None:
                     pass
                 time.sleep(0.3)
                 captured = records(replacement_log)
-                assert len(captured) == 1 and captured[0]["head"].startswith("GET /global/health ")
+                assert len(captured) == 1 and captured[0]["head"].startswith("GET /api/info ")
                 assert "Authorization:" not in captured[0]["head"] and secret.decode() not in captured[0]["body"]
             finally:
                 stop(mismatch); stop(sleeper); stop(replacement)
@@ -274,7 +282,7 @@ def main() -> None:
             finally:
                 stop(after)
 
-            for mode in ("chunked", "close", "oversized", "malformed", "timeout", "exit-after-preflight"):
+            for mode in ("chunked", "close", "oversized", "malformed", "duplicate-length", "truncated-body", "not-ready", "timeout", "exit-after-preflight"):
                 invalid_internal, invalid_public = free_port(), free_port()
                 invalid_backend, invalid_log = backend(root, invalid_internal, "invalid-" + mode, mode)
                 invalid_proxy = proxy(root, invalid_public, invalid_internal, invalid_backend, store)
@@ -285,7 +293,7 @@ def main() -> None:
                     except (OSError, ssl.SSLError):
                         pass
                     captured = records(invalid_log)
-                    assert len(captured) == 1 and captured[0]["head"].startswith("GET /global/health "), mode
+                    assert len(captured) == 1 and captured[0]["head"].startswith("GET /api/info "), mode
                     assert "Authorization:" not in captured[0]["head"] and secret.decode() not in captured[0]["body"], mode
                 finally:
                     stop(invalid_proxy); stop(invalid_backend)

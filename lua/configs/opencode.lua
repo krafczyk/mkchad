@@ -1377,6 +1377,14 @@ local function curl_ca_config(state)
   return 'cacert = "' .. curl_quote(state.ca_path) .. '"\n'
 end
 
+--- Probe authenticated v2 info using the recorded URL, backend PID/version and CA.
+--- @param state table Validated lifecycle record; TLS requires its pinned ca_path.
+--- @param callback fun(info: table|nil, detail: table) Receives compatible ready
+--- info or a sanitized failure kind/message and latency; failure details never
+--- include response contents or credentials.
+--- @param authenticated boolean Must be true; credential-free broker connection
+--- proof cannot authorize readiness. Credentials use curl stdin, never argv.
+--- Runs a bounded curl subprocess; does not launch/replace services or write state.
 local function probe_health(state, callback, authenticated)
   local ca_config = curl_ca_config(state)
   if not ca_config then
@@ -4068,7 +4076,8 @@ local function managed_state_if_healthy(state, requested, callback)
     elseif not test_hooks.broker_receipt_matches_backend(receipt, state.backend) then
       callback(nil, { kind = "schema4-broker-live-backend-dead", message = "broker-running-evidence-mismatch" })
     else
-      -- The broker receipt and independently pinned endpoint proof must agree.
+      -- Running proves broker/process authority, not application authentication;
+      -- readiness still requires independently CA-pinned, authenticated v2 info.
       prove_endpoint_health()
     end
   end)

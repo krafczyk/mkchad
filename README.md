@@ -37,9 +37,10 @@ is refused. Passwords travel in environment variables and protected curl stdin,
 never argv, machine results, or diagnostics. Missing passwords refuse launch;
 MkChad does not discover a native generated password.
 
-U4 qualifies only the Lua launch/info adapter and isolated native startup and
-attachment. Java's credential-free backend proof remains a separate U5 port;
-v2 TLS/container qualification, comprehensive recovery, editor/CE/control
+U4 qualifies the Lua launch/info adapter and isolated native startup and
+attachment. U5 additionally qualifies the credential-free Java connection proof,
+CA-pinned authenticated info and explicit native TUI attachment through the host
+TLS broker. Container qualification, comprehensive recovery, editor/CE/control
 ports, adoption/rollback, and live activation are pending. Explicit foreground
 `serve` skips the native service-registration restart-continuity hook; the
 adapter also passes no TUI resume arguments. This qualification uses fresh
@@ -55,6 +56,55 @@ source baseline `1103212a3a48ad777404fed747c43614fe667b01`, build snapshot tree
 records the separate artifact and real HTTP starting/failure evidence. Stopping
 state and response interpretation are tested, but no stopping HTTP body was
 captured during native connection teardown.
+
+### Broker connection proof and credential transport (U5)
+
+The fixed backend probe is now credential-free `GET /api/info`. A bounded
+HTTP 200 or 401 response with a drained Content-Length body and a reusable
+connection permits exact reverse-tuple/socket-inode/process proof. Neither status
+nor the probe body establishes application readiness. Only the separate
+CA-pinned authenticated info check can admit a managed attachment, requiring the
+recorded PID, pinned version and persistent-PTY capability. A rejected password,
+wrong process/tuple or certificate identity refuses attachment. Malformed,
+truncated, oversized, chunked or closing probe responses fail before forwarding
+client credentials; timeout or backend death never causes stream reconnection.
+
+The same phase-enabled candidate identified above passed isolated host TLS
+broker startup, anonymous 401 rejection, authenticated readiness, password and
+identity failures, standalone status/identity-safe stop, and one real explicit
+native PTY attachment using `NODE_EXTRA_CA_CERTS`. Generated synthetic configured
+passwords, their Basic encoding and generated keystore passwords were checked
+against applicable argv/log/diagnostic surfaces. This is local transport
+qualification, not a published release or U6 lifecycle/U7 container qualification.
+Preferred `OPENCODE_PASSWORD`, legacy alias mapping, fixed username and the
+explicit trusted-host HTTP profile retain their existing semantics.
+
+Focused checks are `tests/opencode_broker_response_spec.lua`,
+`tests/opencode_disclosure_spec.py` (which drives the authentication/disclosure
+Lua spec in TLS and direct mode), the Java tuple/control suites, and
+`tests/tls_proxy_integration.py`. Run executable tests only after isolating
+HOME, all XDG/cache/tmp roots and `OPENCODE_DB`; Lua specs need the checkout's
+`lua/?.lua` on `LUA_PATH`. The Python disclosure driver bootstraps its own clean
+per-mode roots and defaults to a synthetic backend. Its opt-in
+`--native /absolute/path/to/opencode` selects an already installed candidate,
+renders an explicit native PTY with privately inherited credentials and the
+selected CA, retains synthetic evidence and never discovers a service or
+downloads a runtime. It sends no prompts or model requests.
+The TLS integration fixture tests malformed preflight framing, rejected
+application authentication, interrupted backend proof and replacement refusal;
+it is not a native TUI compatibility fixture. Test roots default beneath
+`/tmp/mkchad-v1/opencode-v2-port/u5/`, with `MKCHAD_DISCLOSURE_TEST_ROOT` and
+`MKCHAD_TLS_TEST_ROOT` available for task-local overrides.
+
+Qualification retains one **P2 unresolved observation**: an initial native TLS
+run refused readiness after a rejected password was restored. That assertion
+did not retain the failure kind; it now includes that diagnostic. Four complete
+native TLS/direct reruns, forty rejected/restored-password probe pairs, and the
+standalone TLS smoke subsequently passed without weakening assertions or adding
+retries. The observed impact is a failed readiness observation; its cause and
+occurrence likelihood remain unestablished. U6 carries the investigation: if it
+recurs, capture the refusal kind and unchanged generation's subsequent health
+before teardown. This observation is not described as fixed.
 
 ### Standalone lifecycle command
 
@@ -243,7 +293,7 @@ intent or pending record that cannot be proved remains blocking authority rather
 than a candidate for replacement.
 
 The proxy completes TLS first, opens one backend connection, sends only a fixed
-unauthenticated `GET /global/health`, and proves the exact reverse established
+unauthenticated `GET /api/info`, and proves the exact reverse established
 tuple's socket inode belongs to the recorded backend PID before reading or
 forwarding client HTTP bytes. It never reconnects a client stream. For schema-4
 TLS, a live broker with a dead backend is unhealthy and may be cleaned only by a
@@ -329,7 +379,7 @@ signalable because their records lack the immutable identity required by the
 current lifecycle. Stop a live legacy process through trusted OS process
 accounting; once it is dead, the next lifecycle operation removes its stale
 state and attempts a schema-4 TLS generation (or schema-3 direct generation),
-subject to the pinned v2 admission and pending TLS qualification described above.
+subject to the pinned v2 admission and qualification boundaries described above.
 
 Schema-2 state created before immutable executable device/inode fields were
 added is malformed and is never used to signal a process. Recovery is bounded:
