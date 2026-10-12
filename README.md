@@ -41,8 +41,9 @@ U4 qualifies the Lua launch/info adapter and isolated native startup and
 attachment. U5 additionally qualifies the credential-free Java connection proof,
 CA-pinned authenticated info and explicit native TUI attachment through the host
 TLS broker. U6's bounded native lifecycle proof passed as described below;
-container qualification, editor/CE/control ports, adoption/rollback, and live
-activation are pending. Explicit foreground `serve` skips the native
+U7 additionally passed the isolated Linux x64 CPU container proof. Final images
+and architecture qualification, editor/CE/control ports, adoption/rollback, and
+live activation are pending. Explicit foreground `serve` skips the native
 service-registration restart-continuity hook; the
 adapter also passes no TUI resume arguments. This qualification uses fresh
 isolated databases and does not qualify persisted-work migration/recovery.
@@ -173,8 +174,8 @@ process was dead after exact fixture cleanup; managed status was inactive.
 Independent coordinator identity/pidfd accounting also resolved the early unpinned
 fixture. These are isolated native results for the candidate identified above;
 matching version strings do not establish that current source is the installed
-artifact. Code review and scoped formatting/syntax checks also passed. U7 container
-proof is outstanding, so this does not complete S2.
+artifact. Code review and scoped formatting/syntax checks also passed. U7's
+separate container evidence is described below.
 
 Earlier quota/storage failures included `EDQUOT`, SQLite disk-I/O failure and a
 native PTY shared-library loading failure. One failed generation retained a
@@ -185,6 +186,21 @@ incomplete stop and listener-close escalation failure. They cover failed
 activation, concurrent stops, receipt ordering, both adopted-backend policies and
 changed-process refusal. The historical SQLite/quota trigger cause and occurrence
 likelihood on other generations are not newly established.
+
+### Container qualification (U7)
+
+An operator-run, coordinator-reviewed SingularityCE proof passed all 15 checks
+and exact fixture cleanup using the phase-enabled candidate identified above.
+Separate installed launcher invocations preserved one backend, authenticated TLS,
+caller cwd, private XDG/DB paths and the `linux-x64-node24` writable package prefix.
+Broker replacement retained the backend; managed stop removed service authority
+while retaining the task container until verified exact instance cleanup.
+
+The owning `msk_containers/docs/opencode-v2-qualification.md` records exact source,
+runtime, image and package hashes, supported test commands and the qualification
+scope. This proof covers the isolated CPU profile on Linux x64; final image pins,
+GPU and ARM64 qualification remain later work. The P2 readiness observation above
+remains unresolved.
 
 ### Standalone lifecycle command
 
