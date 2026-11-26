@@ -1,4 +1,5 @@
 local config = assert(arg[1], "pass the MkChad config path")
+vim.opt.runtimepath:append(assert(arg[2], "pass the qualified local opencode.nvim path"))
 local root = assert(vim.env.XDG_STATE_HOME, "use an isolated state path")
 local fixture = vim.fs.joinpath(root, "command-fixture.py")
 local log = vim.fs.joinpath(root, "command-actions.log")
@@ -33,14 +34,48 @@ vim.fn.writefile({
   "  if mode == 'slow': time.sleep(0.3); generation = 'stale-generation'",
   "  elif mode == 'valid2': generation = 'new-generation'",
   "  else: generation = 'external-generation'",
-  "  print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'http://127.0.0.1:4096', 'transport': 'loopback-http', 'generation': generation, 'ca_cert': None, 'server_version': '2.0.26-mkchad.0', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
+  "  print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'https://127.0.0.1:4096' if mode == 'tls' else 'http://127.0.0.1:4096', 'transport': 'tls-proxy' if mode == 'tls' else 'loopback-http', 'generation': generation, 'ca_cert': os.environ.get('MKCHAD_COMMAND_CA') if mode == 'tls' else None, 'server_version': '2.0.26-mkchad.0', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
 }, fixture)
 assert(vim.uv.fs_chmod(fixture, 493))
 
 vim.g.mkchad_opencode_test_api = true
+vim.g.mkchad_opencode_test_server_config = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME, "mkchad", "opencode-server.json")
 vim.g.mkchad_opencode_test_command_argv = { "python3", fixture }
 vim.env.MKCHAD_COMMAND_LOG = log
 dofile(config)
+local Server = require "opencode.server"
+local original_curl = Server.curl
+local resolutions = 0
+local resolution_error
+Server.curl = function(_, path, _, body, success)
+  if path == "/api/session" then
+    success {
+      data = { id = "created-session", projectID = "fixture-project", location = { directory = vim.fn.getcwd() } },
+    }
+  elseif path:find("/api/location?", 1, true) then
+    success { directory = vim.fn.getcwd(), project = { id = "fixture-project" } }
+  else
+    assert(path:find("/api/mkchad/editor/resolve?", 1, true) and body.launchID)
+    resolutions = resolutions + 1
+    if resolution_error then
+      success { state = resolution_error }
+      return 1
+    end
+    success {
+      state = "ready",
+      target = {
+        id = "registration-" .. resolutions,
+        clientID = "fixture-client",
+        tabID = "fixture-tab",
+        generation = resolutions,
+        sessionID = "fixture-session",
+        projectID = "fixture-project",
+        location = { directory = vim.fn.getcwd() },
+      },
+    }
+  end
+  return 1
+end
 local api = vim.g.mkchad_opencode_test_api
 assert(type(api.command_adapter_ensure) == "function", "missing command adapter test seam")
 local fixture_argv = vim.g.mkchad_opencode_test_command_argv
@@ -214,8 +249,17 @@ assert(
   "editor did not attach to the externally returned generation"
 )
 assert(
-  vim.deep_equal(attachments[1].command, { selected_binary, vim.fn.getcwd(), "--server", "http://127.0.0.1:4096" }),
+  vim.deep_equal(
+    vim.list_slice(attachments[1].command, 1, 4),
+    { selected_binary, vim.fn.getcwd(), "--server", "http://127.0.0.1:4096" }
+  )
+    and attachments[1].command[5] == "--editor-launch"
+    and attachments[1].command[6],
   "TUI did not use the selected binary/directory/explicit endpoint"
+)
+assert(
+  attachments[1].command[7] == "--session" and attachments[1].command[8] == "created-session",
+  "U14 initial Session missing"
 )
 assert(
   attachments[1].env.OPENCODE_PASSWORD == "synthetic-attachment-secret"
@@ -230,7 +274,12 @@ assert(vim.wait(2000, function()
   return attached == 2
 end, 10))
 assert(
-  vim.deep_equal(attachments[2].command, { selected_binary, root, "--server", "http://127.0.0.1:4096" }),
+  vim.deep_equal(
+    vim.list_slice(attachments[2].command, 1, 4),
+    { selected_binary, root, "--server", "http://127.0.0.1:4096" }
+  )
+    and attachments[2].command[5] == "--editor-launch"
+    and attachments[2].command[6] ~= attachments[1].command[6],
   "second attachment changed endpoint or selected implicit daemon mode"
 )
 vim.cmd("lcd " .. vim.fn.fnameescape(first_cwd))
@@ -266,4 +315,33 @@ assert(url == nil, "stop did not clear the endpoint cache")
 
 local actions = table.concat(vim.fn.readfile(log), ",")
 assert(actions:find("status", 1, true) and actions:find("stop", 1, true), "status or stop bypassed the command")
+assert(await(vim.g.opencode_opts.server.ensure), "first editor action did not automatically launch/pair its TUI")
+assert(attached == 3 and resolutions >= 3, "editor ensure bypassed managed pairing")
+vim.env.MKCHAD_COMMAND_MODE = "tls"
+vim.env.MKCHAD_COMMAND_CA = vim.fs.joinpath(root, "managed-ca.pem")
+assert(await(vim.g.opencode_opts.server.ensure))
+vim.g.opencode_opts.server.url(function(value)
+  url = value
+end)
+assert(url == "https://127.0.0.1:4096", "editor did not use the managed TLS endpoint")
+assert(vim.g.opencode_opts.server.ca_cert() == vim.env.MKCHAD_COMMAND_CA, "editor CA did not follow the command result")
+assert(attachments[4].env.NODE_EXTRA_CA_CERTS == vim.env.MKCHAD_COMMAND_CA, "TUI used a different CA")
+vim.env.MKCHAD_COMMAND_CA = vim.fs.joinpath(root, "replacement-ca.pem")
+assert(await(api.command_adapter_ensure))
+assert(
+  vim.g.opencode_opts.server.ca_cert() == vim.env.MKCHAD_COMMAND_CA,
+  "CA was captured instead of resolved at request time"
+)
+assert(await(vim.g.opencode_opts.server.ensure))
+assert(attachments[5].env.NODE_EXTRA_CA_CERTS == vim.env.MKCHAD_COMMAND_CA, "TUI reused an obsolete CA setting")
+local prior_launch = attachments[5].command[6]
+assert(await(api.command_adapter_stop))
+assert(await(vim.g.opencode_opts.server.ensure), "invalidated local generation prevented a later explicit start")
+assert(attachments[6].command[6] ~= prior_launch, "post-stop attachment reused an invalidated launch")
+api.close_local_tui()
+resolution_error = "refused"
+local pairing_ok, pairing_err = await(vim.g.opencode_opts.server.ensure)
+assert(not pairing_ok and pairing_err:find("target-required", 1, true), "editor ensure ignored refused pairing")
+api.close_local_tui()
+Server.curl = original_curl
 print "opencode command adapter tests passed"

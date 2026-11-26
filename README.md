@@ -6,11 +6,18 @@
 
 ## OpenCode shared server
 
+The source-only [v2 editor/CE pilot guide](docs/opencode-v2.md) documents U17's
+managed launch pairing, required local component selections, and the remaining
+coordinator-owned installed Checkpoint A gate. The ordinary public editor pin
+has not yet been updated for this unpublished candidate.
+
 ### Pinned v2 launch adapter (U4)
 
 Managed launch now admits only `2.0.26-mkchad.0`, using an explicit selected
 binary with `serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
-uses that same canonical binary as `opencode <caller directory> --server <url>`.
+uses that same canonical binary as `opencode <caller directory> --server <url>`;
+the U17 managed editor adds its fresh `--editor-launch` and exact initial
+`--session` as described in the pilot guide.
 It never falls back to native daemon discovery, replacement, or a private
 server. The container profile and lifecycle process/listener/TLS ownership
 checks remain authoritative. Raw native service commands are a separate mode.
@@ -468,8 +475,9 @@ runtime. When a schema-4 TLS broker dies, existing clients disconnect;
 authority. Explicit `restart-broker` may adopt the exact surviving backend after
 process and control accounting. A live broker with a dead backend requires an
 explicit `:OpenCodeStop` before starting a new generation. These lifecycle actions
-never automatically replay interrupted provider or tool work. Multiple attached
-TUIs using the same directory remain an OpenCode limitation.
+never automatically replay interrupted provider or tool work. U17's paired
+editor actions distinguish same-directory TUIs by explicit launch registration;
+independently launched TUIs require an explicit target selection.
 
 Persisted schema-1 HTTP state is treated as legacy. Diagnostics label it and
 never probe its URL with credentials. Live schema-1 processes are never

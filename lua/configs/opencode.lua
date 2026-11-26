@@ -7,6 +7,8 @@
 --- Stop authority covers recorded roles, not arbitrary PTY/tool descendants;
 --- schema-4 shutdown remains broker-owned; a completed partial attempt preserves
 --- authority for a subsequent explicit bounded stop of the same generation.
+--- Editor actions wait for the owned TUI's opaque U14 launch registration; local
+--- terminal closure invalidates pairing independently of shared backend lifetime.
 local uv = vim.uv
 local config_source = vim.fn.fnamemodify(debug.getinfo(1, "S").source:gsub("^@", ""), ":p")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config_source)))
@@ -15,7 +17,6 @@ local host = "127.0.0.1"
 local preferred_port = 4096
 local startup_timeout_ms = 30000
 local health_interval_ms = 200
-local local_tui_bootstrap_ms = 200
 local lock_renew_interval_ms = 3000
 local proxy_max_connections = 128
 local java21 = "/usr/lib/jvm/java-21-openjdk/bin/java"
@@ -3804,10 +3805,155 @@ end
 
 local function close_local_tui()
   test_hooks.local_tui_epoch = test_hooks.local_tui_epoch + 1
-  if tui_valid() then
-    local_tui.term:close()
-  end
+  local previous = local_tui
+  local live = tui_valid()
   local_tui = nil
+  if previous then
+    if previous.cancel_pairing then
+      previous.cancel_pairing()
+    end
+    local server = package.loaded["opencode.server"]
+    for _, key in ipairs { "connected", "connecting" } do
+      local connected = server and server[key]
+      if
+        connected
+        and connected.url == previous.url
+        and connected.protocol.directory == previous.scope_directory
+        and (not connected.target or previous.target and connected.target.clientID == previous.target.clientID)
+      then
+        connected:disconnect()
+      end
+    end
+    if live then
+      previous.term:close()
+    end
+  end
+end
+
+function test_hooks.editor_runtime()
+  local ok, server, protocol = pcall(function()
+    return require "opencode.server", require "opencode.server.protocol"
+  end)
+  if
+    not ok
+    or type(server.capture_target) ~= "function"
+    or type(server.editor_action) ~= "function"
+    or type(server.reply_form) ~= "function"
+    or type(server.read_state) ~= "function"
+    or type(protocol.new) ~= "function"
+    or type(protocol.valid_target) ~= "function"
+  then
+    return nil,
+      "Managed editor requires the U15/U16 v2 opencode.nvim component; select the coherent local editor/CE candidate (see docs/opencode-v2.md)"
+  end
+  return server, protocol
+end
+
+function test_hooks.wait_editor(record, callback)
+  if record.pairing_waiters then
+    table.insert(record.pairing_waiters, callback)
+    return
+  end
+  record.pairing_waiters = { callback }
+  local finished = false
+  local function finish(ok, err)
+    if finished then
+      return
+    end
+    finished = true
+    record.ready = ok
+    record.cancel_pairing = nil
+    local waiters = record.pairing_waiters
+    record.pairing_waiters = nil
+    for _, done in ipairs(waiters) do
+      done(ok, err)
+    end
+  end
+  record.cancel_pairing = function()
+    finish(false, "OpenCode target-required: local TUI pairing was closed or superseded")
+  end
+  local timeout_ms = 5000
+  if vim.g.mkchad_opencode_test_api then
+    timeout_ms = vim.g.mkchad_opencode_test_pairing_timeout_ms or timeout_ms
+  end
+  vim.defer_fn(function()
+    finish(false, "OpenCode target-required: managed TUI registration timed out; retry after the TUI is ready")
+  end, timeout_ms)
+  local function active()
+    if finished then
+      return false
+    end
+    if local_tui ~= record or record.epoch ~= test_hooks.local_tui_epoch or not tui_valid() then
+      finish(false, "OpenCode target-required: managed TUI exited before pairing")
+      return false
+    end
+    return true
+  end
+  local function resolve()
+    if not active() then
+      return
+    end
+    record.server.protocol
+      :request(record.server, "editor.resolve", { launchID = record.launch_id })
+      :next(function(result)
+        if not active() then
+          return
+        end
+        if result.state == "ready" then
+          record.target = result.target
+          finish(true)
+        elseif result.state == "target-required" then
+          vim.defer_fn(resolve, 100)
+        else
+          finish(
+            false,
+            "OpenCode target-required: owned TUI registration is " .. result.state .. "; relaunch the local TUI"
+          )
+        end
+      end)
+      :catch(function()
+        finish(
+          false,
+          "OpenCode target-required: unable to resolve owned TUI registration; check the v2 candidate, CA and authentication"
+        )
+      end)
+  end
+  record.server
+    :get_path()
+    :next(function(path)
+      if active() then
+        record.scope_directory = path.directory
+        resolve()
+      end
+    end)
+    :catch(function()
+      finish(
+        false,
+        "OpenCode target-required: unable to resolve managed v2 Location; check the editor/server candidate"
+      )
+    end)
+end
+
+function test_hooks.create_editor_session(server, active)
+  local promise = require "opencode.promise"
+  return server:get_path():next(function(path)
+    if not active() then
+      return promise.reject "OpenCode attachment was superseded before Session creation"
+    end
+    -- U14 only registers an existing Session UI. Create one owned initial Session,
+    -- never infer a target from a directory listing or replay an uncertain POST.
+    return promise.new(function(resolve, reject)
+      server:curl("/api/session", "POST", { location = { directory = path.directory } }, function(response)
+        if type(response) ~= "table" or not server.protocol:owns(response.data) then
+          reject "OpenCode managed Session creation returned incompatible placement; inspect the candidate before retrying"
+          return
+        end
+        resolve(response.data.id)
+      end, function()
+        reject "OpenCode managed Session creation failed or is uncertain; inspect the candidate before explicitly retrying"
+      end)
+    end)
+  end)
 end
 
 local terminal_position = "default"
@@ -3840,13 +3986,20 @@ local function ensure_local_tui(state, callback)
   end
   if
     tui_valid()
+    and local_tui.epoch == test_hooks.local_tui_epoch
     and local_tui.url == state.url
     and local_tui.directory == cwd
     and local_tui.generation == state.generation
     and local_tui.transport == state_transport(state)
+    and local_tui.ca_path == state.ca_path
     and local_tui.certificate_identity == state.certificate_identity
   then
-    callback(true)
+    test_hooks.wait_editor(local_tui, callback)
+    return
+  end
+  local server, protocol = test_hooks.editor_runtime()
+  if not server then
+    callback(false, protocol)
     return
   end
   local executable = state.backend and state.backend.executable or state.executable
@@ -3861,6 +4014,11 @@ local function ensure_local_tui(state, callback)
     return
   end
   local command = test_hooks.protocol.tui_argv(executable, cwd, state.url)
+  local launch_id = "mkchad-"
+    .. assert(uv.random(16)):gsub(".", function(char)
+      return string.format("%02x", string.byte(char))
+    end)
+  vim.list_extend(command, { "--editor-launch", launch_id })
   local environment, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
   if not environment or not environment.OPENCODE_PASSWORD then
     callback(false, credential_err or "Managed TUI requires OPENCODE_PASSWORD (or legacy OPENCODE_SERVER_PASSWORD)")
@@ -3876,56 +4034,82 @@ local function ensure_local_tui(state, callback)
       return
     end
     close_local_tui()
-    local term, created = require("snacks.terminal").get(
-      command,
-      vim.tbl_deep_extend("force", terminal_opts(), {
-        create = true,
-        env = environment,
-      })
-    )
-    if not term then
-      callback(false, "Unable to create the local OpenCode attached TUI")
-      return
+    epoch = test_hooks.local_tui_epoch
+    local client = setmetatable({ url = state.url, protocol = protocol.new("v2", cwd) }, server)
+    local preparing = true
+    local function fail(message)
+      if preparing then
+        preparing = false
+        callback(false, message)
+      end
     end
-    local buffer = term.buf or term.bufnr
-    local job = term.job or term.job_id
-    if (not job or job <= 0) and buffer and vim.api.nvim_buf_is_valid(buffer) then
-      job = vim.b[buffer].terminal_job_id
-    end
-    if type(job) ~= "number" or job <= 0 then
-      callback(false, "OpenCode attached TUI did not expose a live terminal job")
-      return
-    end
-    local_tui = {
-      term = term,
-      job = job,
-      url = state.url,
-      directory = cwd,
-      generation = state.generation,
-      transport = state_transport(state),
-      certificate_identity = state.certificate_identity,
-      command = command,
-    }
-    if buffer and vim.api.nvim_buf_is_valid(buffer) then
-      vim.api.nvim_create_autocmd("TermClose", {
-        buffer = buffer,
-        once = true,
-        callback = function()
-          -- TermClose status is not a liveness signal: SIGKILL and normal exit
-          -- are both dead local TUIs and must be recreated on the next operation.
-          if local_tui and local_tui.term == term then
-            local_tui = nil
-          end
-        end,
-      })
-    end
-    if created then
-      vim.defer_fn(function()
-        callback(true)
-      end, local_tui_bootstrap_ms)
-    else
-      callback(true)
-    end
+    vim.defer_fn(function()
+      fail "OpenCode managed Session creation timed out and may be uncertain; inspect before explicitly retrying"
+    end, 5000)
+    test_hooks
+      .create_editor_session(client, function()
+        return preparing and epoch == test_hooks.local_tui_epoch
+      end)
+      :next(function(session_id)
+        if not preparing then
+          return
+        end
+        if epoch ~= test_hooks.local_tui_epoch then
+          fail "OpenCode attachment was superseded during Session creation"
+          return
+        end
+        vim.list_extend(command, { "--session", session_id })
+        local term = require("snacks.terminal").get(
+          command,
+          vim.tbl_deep_extend("force", terminal_opts(), {
+            create = true,
+            env = environment,
+          })
+        )
+        if not term then
+          fail "Unable to create the local OpenCode attached TUI"
+          return
+        end
+        local buffer = term.buf or term.bufnr
+        local job = term.job or term.job_id
+        if (not job or job <= 0) and buffer and vim.api.nvim_buf_is_valid(buffer) then
+          job = vim.b[buffer].terminal_job_id
+        end
+        if type(job) ~= "number" or job <= 0 then
+          fail "OpenCode attached TUI did not expose a live terminal job"
+          return
+        end
+        local_tui = {
+          term = term,
+          job = job,
+          url = state.url,
+          directory = cwd,
+          generation = state.generation,
+          transport = state_transport(state),
+          ca_path = state.ca_path,
+          certificate_identity = state.certificate_identity,
+          command = command,
+          launch_id = launch_id,
+          epoch = test_hooks.local_tui_epoch,
+          server = client,
+        }
+        if buffer and vim.api.nvim_buf_is_valid(buffer) then
+          vim.api.nvim_create_autocmd("TermClose", {
+            buffer = buffer,
+            once = true,
+            callback = function()
+              -- TermClose status is not a liveness signal: SIGKILL and normal exit
+              -- are both dead local TUIs and must be recreated on the next operation.
+              if local_tui and local_tui.term == term then
+                close_local_tui()
+              end
+            end,
+          })
+        end
+        preparing = false
+        test_hooks.wait_editor(local_tui, callback)
+      end)
+      :catch(fail)
   end
   run_subprocess({ executable, "--version" }, { timeout_ms = subprocess_timeout_ms }, function(result, err)
     local admitted, version_err = test_hooks.protocol.version(result and result.stdout)
@@ -5489,6 +5673,12 @@ end
 
 function command_adapter.stop(callback)
   test_hooks.local_tui_epoch = test_hooks.local_tui_epoch + 1
+  if local_tui then
+    local_tui.ready = false
+    if local_tui.cancel_pairing then
+      local_tui.cancel_pairing()
+    end
+  end
   command_adapter.endpoint_epoch = command_adapter.endpoint_epoch + 1
   command_adapter.endpoint_cache = nil
   command_adapter.invoke("stop", function(result, command_err)
@@ -7005,6 +7195,20 @@ end
 if not lifecycle_only then
   vim.g.opencode_opts = {
     server = {
+      protocol = "v2",
+      username = "opencode",
+      password = vim.env.OPENCODE_PASSWORD,
+      editor = function(server)
+        if
+          tui_valid()
+          and local_tui.ready
+          and local_tui.epoch == test_hooks.local_tui_epoch
+          and local_tui.url == server.url
+          and local_tui.scope_directory == server.protocol.directory
+        then
+          return { launchID = local_tui.launch_id }
+        end
+      end,
       url = function(callback)
         if vim.g.mkchad_opencode_test_api and not vim.g.mkchad_opencode_test_command_argv then
           local state = read_state()
@@ -7017,7 +7221,13 @@ if not lifecycle_only then
         if vim.g.mkchad_opencode_test_api and not vim.g.mkchad_opencode_test_command_argv then
           ensure_backend(callback)
         else
-          command_adapter.ensure(callback)
+          command_adapter.ensure(function(ok, err, state)
+            if not ok then
+              callback(false, err)
+              return
+            end
+            ensure_local_tui(state, callback)
+          end)
         end
       end,
       ca_cert = function()
@@ -7138,6 +7348,7 @@ if vim.g.mkchad_opencode_test_api then
     end,
     signal_process = signal_process,
     ensure_local_tui = ensure_local_tui,
+    close_local_tui = close_local_tui,
     reload_current_directory = reload_current_directory,
     show_info = show_info,
     stop_shared_server = stop_shared_server,
