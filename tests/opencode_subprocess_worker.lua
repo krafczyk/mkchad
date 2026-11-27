@@ -267,7 +267,7 @@ vim.env.MKCHAD_SUBPROCESS_EXIT_PHASE = nil
 
 vim.env.MKCHAD_SUBPROCESS_EMPTY_PHASE = "version"
 local parse_err = ensure_failure "integrated version parse failure"
-assert(parse_err:find("malformed", 1, true), parse_err)
+assert(parse_err:find("requires pinned v2", 1, true), parse_err)
 vim.env.MKCHAD_SUBPROCESS_EMPTY_PHASE = nil
 
 local fake_opencode = vim.fs.joinpath(bin, "opencode")

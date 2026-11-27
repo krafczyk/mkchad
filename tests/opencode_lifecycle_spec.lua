@@ -1,8 +1,12 @@
 local config = assert(arg[1], "pass the MkChad config path")
 vim.env.OPENCODE_PASSWORD = "u6-synthetic-lifecycle-password"
 vim.g.mkchad_opencode_test_api = true
+vim.g.mkchad_opencode_test_server_config = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME, "server.json")
 dofile(config)
 local lifecycle = vim.g.mkchad_opencode_test_api
+local paired_launch = dofile(vim.fs.joinpath(vim.fs.dirname(arg[0]), "opencode_lifecycle_editor_fixture.lua"))(
+  assert(arg[2], "pass the qualified local opencode.nvim path")
+)
 local root = lifecycle.paths().root
 assert(vim.fn.mkdir(root, "p", 448) ~= 0 or vim.uv.fs_stat(root))
 
@@ -40,7 +44,7 @@ local request_log = vim.fs.joinpath(root, "requests.log")
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, socket, sys, threading, time",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
   "expected = b'Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode())",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
@@ -63,7 +67,7 @@ vim.fn.writefile({
   "      if target == b'/event':",
   '        client.sendall(b\'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nConnection: keep-alive\\r\\n\\r\\ndata: {\\"type\\":\\"server.connected\\"}\\n\\n\')',
   "        while True: time.sleep(1)",
-  "      body = json.dumps(dict(version='2.0.26-mkchad.0', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
+  "      body = json.dumps(dict(version='2.0.26-mkchad.1', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
   "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=handle, args=(client,), daemon=True).start()",
@@ -74,6 +78,7 @@ vim.env.PATH = root .. ":" .. vim.env.PATH
 local tui_count, tui_job, tui_command, tui_ca = 0
 package.loaded["snacks.terminal"] = {
   get = function(command, opts)
+    paired_launch(command)
     tui_count = tui_count + 1
     tui_command = command
     tui_ca = opts.env and opts.env.NODE_EXTRA_CA_CERTS
@@ -92,7 +97,6 @@ package.loaded["snacks.terminal"] = {
 }
 
 assert(lifecycle.read_state() == nil, "configuration load must remain lazy")
-package.loaded["opencode.server"] = {}
 local inactive_info
 local inactive_notify = vim.notify
 vim.notify = function(message)
@@ -413,7 +417,9 @@ assert(
 )
 vim.notify = original_notify
 assert(dead_proxy_info:find("no request sent", 1, true), dead_proxy_info)
-local dead_reload_ok = wait_for(lifecycle.reload_current_directory, 5000)
+local dead_reload_ok = wait_for(function(done)
+  lifecycle.direct_control("reload", done)
+end, 5000)
 assert(not dead_reload_ok, "reload accepted a dead proxy")
 assert(
   table.concat(vim.fn.readfile(state_paths.state), "\n") == dead_proxy_state,
@@ -620,7 +626,6 @@ assert(not future_ok and future_err:find("unsupported future", 1, true), future_
 assert(table.concat(vim.fn.readfile(state_paths.state), "\n") == future, "future state was overwritten")
 
 vim.fn.writefile({ "{" }, state_paths.state)
-package.loaded["opencode.server"] = package.loaded["opencode.server"] or {}
 local malformed_info
 original_notify = vim.notify
 vim.notify = function(message)
@@ -672,7 +677,6 @@ lifecycle.release_lock()
 local legacy_encoded = table.concat(vim.fn.readfile(state_paths.state), "\n")
 local observed
 original_notify = vim.notify
-package.loaded["opencode.server"] = package.loaded["opencode.server"] or {}
 vim.notify = function(message)
   observed = message
 end

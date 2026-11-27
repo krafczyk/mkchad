@@ -3,6 +3,7 @@
 
 The default backend is deterministic. --native takes an absolute already-installed
 candidate path, retains synthetic evidence and performs no download/discovery.
+--plugin selects the qualified local editor checkout for lifecycle pairing fixtures.
 Failures retain task-local artifacts; managed stop runs even after test failure.
 """
 import os
@@ -97,6 +98,7 @@ def native_client(executable: str, url: str, ca: str, directory: str) -> None:
 def main() -> None:
     """Run TLS/direct proofs; print identity/evidence on native success or raise on failure."""
     parser = argparse.ArgumentParser(description="Isolated credential-disclosure proof; native candidate is opt-in.")
+    parser.add_argument("--plugin", type=Path, default=ROOT.parent / "opencode.nvim", help="Qualified local opencode.nvim checkout")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--native", type=Path, help="Explicit offline-installed v2 executable (no service discovery)")
     mode.add_argument("--client", nargs=4, metavar=("EXECUTABLE", "URL", "CA", "DIRECTORY"), help=argparse.SUPPRESS)
@@ -155,6 +157,7 @@ def main() -> None:
                 "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
                 "OPENCODE_DISABLE_FILEWATCHER": "1", "OPENCODE_DISABLE_FFF": "1",
                 "LUA_PATH": str(ROOT / "lua" / "?.lua") + ";;",
+                "MKCHAD_OPENCODE_TEST_PLUGIN": str(args.plugin),
             })
             try:
                 result = subprocess.run(

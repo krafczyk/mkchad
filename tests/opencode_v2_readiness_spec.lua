@@ -4,9 +4,9 @@ local root = assert(vim.env.XDG_STATE_HOME, "use isolated state")
 local checkout = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config)))
 package.path = vim.fs.joinpath(checkout, "lua", "?.lua") .. ";" .. package.path
 local protocol = require "mkchad.opencode.protocol"
-local version = "2.0.26-mkchad.0"
+local version = "2.0.26-mkchad.1"
 assert(protocol.version("opencode v" .. version .. "\n") == version)
-for _, value in ipairs { "1.18.35-mkchad.2", "opencode v2.0.26", "opencode v" .. version .. "\nextra" } do
+for _, value in ipairs { "1.18.35-mkchad.2", "2.0.26-mkchad.0", "opencode v2.0.26", "opencode v" .. version .. "\nextra" } do
   local admitted, err = protocol.version(value)
   assert(not admitted and err:find("pinned", 1, true), "incompatible binary was admitted")
 end
@@ -65,7 +65,7 @@ vim.fn.writefile({
   "  choice = mode.read_text().strip()",
   "  expected = 'Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode()).decode()",
   "  status = 200 if self.headers.get('Authorization') == expected else 401",
-  "  body = dict(version='2.0.26-mkchad.0', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp='/tmp/fixture'), capabilities=dict(persistentPty=True))",
+  "  body = dict(version='2.0.26-mkchad.1', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp='/tmp/fixture'), capabilities=dict(persistentPty=True))",
   "  if choice == 'failed': status = 500",
   "  if choice == 'not-ready': status = 503",
   "  if choice == 'stopping': status = 503; body = dict(code='service_stopping')",

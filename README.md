@@ -6,14 +6,15 @@
 
 ## OpenCode shared server
 
-The source-only [v2 editor/CE pilot guide](docs/opencode-v2.md) documents U17's
-managed launch pairing, required local component selections, and the remaining
-coordinator-owned installed Checkpoint A gate. The ordinary public editor pin
-has not yet been updated for this unpublished candidate.
+The [v2 integration guide](docs/opencode-v2.md) documents U17's managed launch
+pairing and installed Checkpoint A evidence, plus U24's direct-control consumer
+and representative installed TLS evidence. Final component admission is owned
+by U32. The ordinary public editor pin has not yet been updated for this
+unpublished candidate.
 
 ### Pinned v2 launch adapter (U4)
 
-Managed launch now admits only `2.0.26-mkchad.0`, using an explicit selected
+Managed launch now admits only `2.0.26-mkchad.1`, using an explicit selected
 binary with `serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
 uses that same canonical binary as `opencode <caller directory> --server <url>`;
 the U17 managed editor adds its fresh `--editor-launch` and exact initial
@@ -511,13 +512,43 @@ schema-2/3 state through its legacy proof route; stop a healthy old TLS
 generation before starting again to move to schema 4. Retained valid certificate
 material survives this migration and ordinary recovery.
 
-`:OpenCodeReload` (or `:Opencode reload`) refreshes only the current absolute
-directory instance. It refuses while that directory has active work, a pending
-permission, or a pending question; it does not start an inactive server or
-restart the shared server. It recreates this Neovim's attached TUI after the
-instance refresh. Project-scoped OpenCode configuration can therefore refresh,
-but process-cached global configuration still requires `:OpenCodeStop` followed
-by the next OpenCode operation.
+Direct controls use the **already paired TUI's selected Session**, including its
+durable worktree when editor cwd or Project primary differs:
+
+| Editor command | `:Opencode` action | Native U23 command |
+| --- | --- | --- |
+| `:OpenCodeInspect` | `inspect` | `session.inspect` |
+| `:OpenCodeResync` | `resync` | `session.resync` |
+| `:OpenCodeReloadContext` | `reload-context` | `session.reload-context` |
+| `:OpenCodeChangeDirectory` | `change-directory` | `session.change-directory` |
+| `:OpenCodeReload` | `reload` | `project.reload` |
+
+Inspection reports authoritative placement/classification, separate user-prompt
+and completed-assistant counts, activity, pending input/interaction categories
+and available directories. Re-sync refreshes exact state without resubmission.
+Context reload quiesces execution and installs a fresh instruction baseline.
+Directory change opens the native directory dialog and sends the inspected
+expected source; native policy validates same-project placement. Guarded reload
+asks for confirmation of the selected exact Location and refuses active work or
+pending interactions there. It preserves history, the local TUI and the shared
+backend. Process-cached global configuration still requires explicit shared
+stop/start.
+
+All five are model-free actions: no prompt replacement, model-visible tool call
+or provider request. The host requires the independent
+`mkchad.session-controls.u22` consumer contract and the U23 TUI adapter. Missing or
+stale inspection/target capability refuses before control dispatch; an absent
+native command refuses at the TUI boundary. A version string is not capability
+proof. Host feedback acknowledges **dispatch only**; native dialogs/toasts report
+refusal, completion, local reconciliation failure or uncertainty. A lost result
+is never automatically replayed. Use inspection/re-sync before an explicit new
+attempt. Controls never start an inactive server, replace the composer/TUI, use
+v1 disposal or fall back to global reload/restart.
+
+`:OpenCodeInfo` and standalone `status` remain lifecycle diagnostics; `move`
+changes terminal layout, not Session placement. Standalone
+`start`/`stop`/`restart-broker`/`clear`/`kill` retain their separate lifecycle
+contracts. See [U24 capability and evidence notes](docs/opencode-v2.md#u24-selected-session-controls).
 
 # Credits
 

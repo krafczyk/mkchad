@@ -9,6 +9,18 @@ local expected_revision = "37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac"
 
 assert(contracts.opencode_nvim_revision == expected_revision, "owner declaration must pin the parent gitlink revision")
 assert(contracts.deployment_interlock_schema == 1, "owner declaration must identify the host deployment lock contract")
+assert(contracts.managed_protocol.version == "2.0.26-mkchad.1", "host must admit the measured U22 candidate")
+assert(contracts.direct_controls.capability == "mkchad.session-controls.u22")
+assert(
+  vim.deep_equal(contracts.direct_controls.commands, {
+    inspect = "session.inspect",
+    resync = "session.resync",
+    ["reload-context"] = "session.reload-context",
+    ["change-directory"] = "session.change-directory",
+    reload = "project.reload",
+  }),
+  "direct actions must stay distinct from lifecycle and terminal movement"
+)
 
 local plugin_source = table.concat(vim.fn.readfile(vim.fs.joinpath(root, "lua", "plugins", "init.lua")), "\n")
 assert(

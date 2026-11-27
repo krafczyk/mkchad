@@ -14,6 +14,9 @@ vim.g.mkchad_opencode_test_server_config = server_config
 dofile(config)
 
 local lifecycle = vim.g.mkchad_opencode_test_api
+local paired_launch = dofile(vim.fs.joinpath(vim.fs.dirname(arg[0]), "opencode_lifecycle_editor_fixture.lua"))(
+  assert(arg[3], "pass the qualified local opencode.nvim path")
+)
 local root = lifecycle.paths().root
 assert(vim.fn.mkdir(root, "p", 448) ~= 0 or vim.uv.fs_stat(root))
 assert(lifecycle.requested_transport() == "loopback-http")
@@ -47,7 +50,7 @@ vim.fn.writefile({ "ready" }, info_mode)
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, socket, sys, threading",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
   "with open(" .. vim.json.encode(spawn_log) .. ", 'a') as out: out.write(str(os.getpid()) + '\\n')",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
@@ -66,7 +69,7 @@ vim.fn.writefile({
   "      if expected and expected not in raw.split(b'\\r\\n\\r\\n', 1)[0]:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
   "      with open(" .. vim.json.encode(info_mode) .. ") as source: info_mode = source.read().strip()",
-  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.0', pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
+  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.1', pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
   "      status = b'500 Failed' if info_mode == 'failed' else b'503 Unavailable' if info_mode == 'not-ready' else b'200 OK'",
   "      client.sendall(b'HTTP/1.1 ' + status + b'\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
@@ -78,6 +81,7 @@ vim.env.PATH = root .. ":" .. vim.env.PATH
 local tui_command, tui_ca
 package.loaded["snacks.terminal"] = {
   get = function(command, opts)
+    paired_launch(command)
     tui_command = command
     tui_ca = opts.env and opts.env.NODE_EXTRA_CA_CERTS
     local job = vim.fn.jobstart { "python3", "-c", "import time; time.sleep(60)" }
@@ -93,7 +97,6 @@ package.loaded["snacks.terminal"] = {
       true
   end,
 }
-package.loaded["opencode.server"] = {}
 
 assert(lifecycle.read_state() == nil)
 local started, start_err = await(vim.g.opencode_opts.server.ensure)
@@ -105,7 +108,7 @@ assert(state.proxy == nil and state.ca_path == nil and state.certificate_identit
 assert(state.backend.port == state.port)
 assert(lifecycle.process_is_owned(state))
 assert(lifecycle.process_listens_on_port(state.backend.pid, state.port))
-assert(vim.deep_equal(tui_command, { fake, vim.fn.getcwd(), "--server", state.url }))
+assert(vim.deep_equal(vim.list_slice(tui_command, 1, 4), { fake, vim.fn.getcwd(), "--server", state.url }))
 assert(tui_ca == nil, "direct TUI received a TLS CA setting")
 assert(vim.g.opencode_opts.server.ca_cert() == nil, "direct plugin state exposed a CA")
 assert(not vim.uv.fs_stat(lifecycle.paths().tls), "direct startup created TLS material")

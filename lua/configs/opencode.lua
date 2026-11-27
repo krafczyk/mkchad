@@ -1444,70 +1444,6 @@ local function probe_health(state, callback, authenticated)
   end)
 end
 
--- Keep reload credentials and payloads on curl's stdin, as with health probes.
--- The directory header deliberately matches the attached TUI's current cwd.
-local function request_json(state, path, method, body, directory, callback)
-  local ca_config = curl_ca_config(state)
-  if not ca_config then
-    callback(nil, { kind = "untrusted state" })
-    return
-  end
-  local command = {
-    "curl",
-    "--silent",
-    "--show-error",
-    "--connect-timeout",
-    "1",
-    "--max-time",
-    "4",
-    "--http1.1",
-    "--config",
-    "-",
-    "--write-out",
-    "\n%{http_code}",
-    "-X",
-    method,
-    state.url .. path,
-  }
-  local config = {
-    'header = "Accept: application/json"',
-    'header = "Content-Type: application/json"',
-  }
-  if directory and directory ~= "" then
-    table.insert(config, 'header = "x-opencode-directory: ' .. curl_quote(directory) .. '"')
-  end
-  if vim.env.OPENCODE_SERVER_PASSWORD and vim.env.OPENCODE_SERVER_PASSWORD ~= "" then
-    table.insert(
-      config,
-      'user = "'
-        .. curl_quote((vim.env.OPENCODE_SERVER_USERNAME or "opencode") .. ":" .. vim.env.OPENCODE_SERVER_PASSWORD)
-        .. '"'
-    )
-  end
-  if body then
-    table.insert(config, 'data-binary = "' .. curl_quote(vim.json.encode(body)) .. '"')
-  end
-  run_subprocess(
-    command,
-    { stdin = ca_config .. table.concat(config, "\n") .. "\n", timeout_ms = 5000 },
-    function(result, subprocess_err)
-      local response = result and result.stdout or ""
-      local status = tonumber(response:match "\n(%d%d%d)%s*$")
-      local response_body = response:gsub("\n%d%d%d%s*$", "")
-      if status == 401 then
-        callback(nil, { kind = "unauthorized", status = status })
-      elseif subprocess_err or not status or status < 200 or status >= 300 then
-        callback(nil, { kind = "HTTP " .. (status or "request failure"), status = status })
-      elseif response_body == "" then
-        callback({}, { kind = "ok", status = status })
-      else
-        local ok, decoded = pcall(vim.json.decode, response_body)
-        callback(ok and decoded or nil, { kind = ok and "ok" or "invalid JSON", status = status })
-      end
-    end
-  )
-end
-
 local function port_is_available(port)
   local tcp = uv.new_tcp()
   if not tcp then
@@ -3818,8 +3754,10 @@ local function close_local_tui()
       if
         connected
         and connected.url == previous.url
-        and connected.protocol.directory == previous.scope_directory
-        and (not connected.target or previous.target and connected.target.clientID == previous.target.clientID)
+        and (
+          connected.target and previous.target and connected.target.clientID == previous.target.clientID
+          or not connected.target and connected.protocol.directory == previous.scope_directory
+        )
       then
         connected:disconnect()
       end
@@ -3840,6 +3778,7 @@ function test_hooks.editor_runtime()
     or type(server.editor_action) ~= "function"
     or type(server.reply_form) ~= "function"
     or type(server.read_state) ~= "function"
+    or type(server.set_target) ~= "function"
     or type(protocol.new) ~= "function"
     or type(protocol.valid_target) ~= "function"
   then
@@ -3847,6 +3786,24 @@ function test_hooks.editor_runtime()
       "Managed editor requires the U15/U16 v2 opencode.nvim component; select the coherent local editor/CE candidate (see docs/opencode-v2.md)"
   end
   return server, protocol
+end
+
+function test_hooks.scope_editor(server, record)
+  if
+    server.protocol.version ~= "v2"
+    or server.url ~= record.url
+    or server.protocol.project_id ~= record.target.projectID
+    or server.target and server.target.clientID ~= record.target.clientID
+  then
+    return false
+  end
+  if not vim.deep_equal(server.target, record.target) or server.protocol.directory ~= record.scope_directory then
+    server.protocol = require("opencode.server.protocol").new("v2", record.scope_directory)
+    server.protocol.project_id = record.target.projectID
+    server:set_target(record.target)
+    server.cwd = record.scope_directory
+  end
+  return true
 end
 
 function test_hooks.wait_editor(record, callback)
@@ -3893,30 +3850,38 @@ function test_hooks.wait_editor(record, callback)
     if not active() then
       return
     end
-    record.server.protocol
-      :request(record.server, "editor.resolve", { launchID = record.launch_id })
+    require("mkchad.opencode.controls")
+      .resolve(record.server, record.launch_id, record.target, active)
       :next(function(result)
         if not active() then
           return
         end
-        if result.state == "ready" then
-          record.target = result.target
-          finish(true)
-        elseif result.state == "target-required" then
+        record.target = result.target
+        record.server = result.server
+        record.scope_directory = result.target.location.directory
+        local server = require "opencode.server"
+        for _, key in ipairs { "connected", "connecting" } do
+          local connected = server[key]
+          if connected then
+            test_hooks.scope_editor(connected, record)
+          end
+        end
+        finish(true)
+      end)
+      :catch(function(err)
+        if not active() then
+          return
+        end
+        if tostring(err) == "OpenCode target-required: select a fresh owned TUI target" then
           vim.defer_fn(resolve, 100)
         else
-          finish(
-            false,
-            "OpenCode target-required: owned TUI registration is " .. result.state .. "; relaunch the local TUI"
-          )
+          finish(false, tostring(err))
         end
       end)
-      :catch(function()
-        finish(
-          false,
-          "OpenCode target-required: unable to resolve owned TUI registration; check the v2 candidate, CA and authentication"
-        )
-      end)
+  end
+  if record.target then
+    resolve()
+    return
   end
   record.server
     :get_path()
@@ -6190,232 +6155,31 @@ local function stop_shared_server()
   end)
 end
 
-local reload_waiters = {}
-local reload_active = false
-
-local function absolute_cwd()
-  local cwd = vim.fn.getcwd()
-  if cwd == "" then
-    return nil
-  end
-  local absolute = vim.fn.fnamemodify(cwd, ":p")
-  return absolute == "/" and absolute or absolute:gsub("/$", "")
-end
-
-local function contains_busy_status(value)
-  if type(value) == "string" then
-    return value == "busy"
-  elseif type(value) == "table" then
-    for _, child in pairs(value) do
-      if contains_busy_status(child) then
-        return true
-      end
-    end
-  end
-  return false
-end
-
-local function contains_pending_item(value)
-  if type(value) ~= "table" then
-    return value ~= nil and value ~= false
-  end
-  if #value > 0 then
-    return true
-  end
-  for _, child in pairs(value) do
-    if contains_pending_item(child) then
-      return true
-    end
-  end
-  return false
-end
-
-local function finish_reload(ok, message)
-  local callbacks = reload_waiters
-  reload_waiters = {}
-  reload_active = false
-  for _, callback in ipairs(callbacks) do
-    callback(ok, message)
-  end
-end
-
-local function reload_current_directory(callback)
-  table.insert(reload_waiters, callback or function() end)
-  if reload_active then
+--- Dispatch a selected-session control through the already paired native TUI.
+--- @param action string Named direct control from the owner contract.
+--- @param callback fun(ok:boolean, message:string) Dispatch acknowledgment only;
+--- actual completion/refusal/uncertainty is presented by U23 in the captured TUI.
+--- Never ensures an inactive backend, replaces a terminal, or retries a mutation.
+local function direct_control(action, callback)
+  if not tui_valid() or not local_tui.target then
+    callback(false, "OpenCode target-required: start and pair the local TUI first; control did not start a server")
     return
   end
-  reload_active = true
-
-  local directory = absolute_cwd()
-  if not directory then
-    finish_reload(false, "Unable to determine the current Neovim directory for OpenCode reload")
-    return
-  end
-  local initial_state = read_state()
-  managed_state_if_healthy(initial_state, nil, function(healthy_state, detail)
-    if not healthy_state then
-      finish_reload(
-        false,
-        "OpenCode reload is inactive for "
-          .. directory
-          .. " ("
-          .. (detail and detail.kind or "inactive")
-          .. "); it did not start a server"
-      )
-      return
-    end
-    acquire_lock(function(locked, lock_err)
-      if not locked then
-        finish_reload(false, "OpenCode reload could not acquire the lifecycle lock: " .. (lock_err or "unknown error"))
-        return
-      end
-      local function fail(phase, err)
-        release_lock()
-        finish_reload(
-          false,
-          "OpenCode reload failed during " .. phase .. " for " .. directory .. ": " .. (err or "unknown error")
-        )
-      end
-      local function request(path, method, body, done)
-        request_json(healthy_state, path, method, body, directory, function(result, request_detail)
-          if result then
-            done(result)
-          else
-            done(nil, request_detail.kind)
-          end
-        end)
-      end
-      local locked_state = read_state()
-      managed_state_if_healthy(locked_state, nil, function(rechecked, recheck_detail)
-        if not rechecked then
-          fail("managed-state validation", recheck_detail and recheck_detail.kind)
-          return
-        end
-        if
-          state_transport(rechecked) ~= state_transport(healthy_state)
-          or (state_transport(rechecked) == "tls-proxy" and rechecked.proxy.pid ~= healthy_state.proxy.pid)
-          or rechecked.backend.pid ~= healthy_state.backend.pid
-          or rechecked.generation ~= healthy_state.generation
-          or rechecked.url ~= healthy_state.url
-          or rechecked.certificate_identity ~= healthy_state.certificate_identity
-        then
-          fail("managed-state validation", "the shared server changed while reload was waiting")
-          return
-        end
-        request("/session/status", "GET", nil, function(status, status_err)
-          if not status then
-            fail("session-status preflight", status_err)
-          elseif contains_busy_status(status) then
-            fail("session-status preflight", "current-directory work is active; reload was not attempted")
-          else
-            request("/permission", "GET", nil, function(permissions, permission_err)
-              if not permissions then
-                fail("permission preflight", permission_err)
-              elseif contains_pending_item(permissions) then
-                fail("permission preflight", "a current-directory permission is pending; reload was not attempted")
-              else
-                request("/question", "GET", nil, function(questions, question_err)
-                  if not questions then
-                    fail("question preflight", question_err)
-                  elseif contains_pending_item(questions) then
-                    fail("question preflight", "a current-directory question is pending; reload was not attempted")
-                  else
-                    local owns_lock, ownership_err = require_lock_ownership "instance disposal request"
-                    if not owns_lock then
-                      fail("instance disposal", ownership_err)
-                      return
-                    end
-                    request("/instance/dispose", "POST", nil, function(_, dispose_err)
-                      if dispose_err then
-                        fail("instance disposal", dispose_err)
-                        return
-                      end
-                      local connected = require("opencode.server").connected
-                      if connected then
-                        connected:disconnect()
-                      end
-                      close_local_tui()
-                      request("/path", "GET", nil, function(path, path_err)
-                        if not path then
-                          fail("instance recreation", path_err)
-                        elseif path.directory ~= directory then
-                          fail(
-                            "routed-path validation",
-                            "server returned " .. vim.inspect(path.directory) .. " instead of " .. directory
-                          )
-                        else
-                          -- TUI and plugin connection subprocesses are not lifecycle
-                          -- mutations. Revalidate under a newly acquired fence after
-                          -- they complete instead of holding exclusion while waiting.
-                          release_lock()
-                          local function fail_unlocked(phase, err)
-                            finish_reload(
-                              false,
-                              "OpenCode reload failed during "
-                                .. phase
-                                .. " for "
-                                .. directory
-                                .. ": "
-                                .. (err or "unknown error")
-                            )
-                          end
-                          ensure_local_tui(rechecked, function(tui_ok, tui_err)
-                            if not tui_ok then
-                              fail_unlocked("local TUI recreation", tui_err)
-                              return
-                            end
-                            local loaded, discovery = pcall(require, "opencode.server.discovery")
-                            if not loaded then
-                              fail_unlocked("plugin reconnection", discovery)
-                              return
-                            end
-                            discovery
-                              .get()
-                              :next(function()
-                                acquire_lock(function(final_locked, final_lock_err)
-                                  if not final_locked then
-                                    fail_unlocked("shared-server validation", final_lock_err)
-                                    return
-                                  end
-                                  local final_state = read_state()
-                                  if
-                                    not final_state
-                                    or state_transport(final_state) ~= state_transport(rechecked)
-                                    or (state_transport(final_state) == "tls-proxy" and final_state.proxy.pid ~= rechecked.proxy.pid)
-                                    or final_state.backend.pid ~= rechecked.backend.pid
-                                    or final_state.generation ~= rechecked.generation
-                                    or final_state.url ~= rechecked.url
-                                    or final_state.port ~= rechecked.port
-                                    or final_state.certificate_identity ~= rechecked.certificate_identity
-                                  then
-                                    fail("shared-server validation", "shared server state changed during reload")
-                                    return
-                                  end
-                                  release_lock()
-                                  finish_reload(
-                                    true,
-                                    "Reloaded OpenCode instance for "
-                                      .. directory
-                                      .. "; global process-cached configuration may still require shared stop/start"
-                                  )
-                                end)
-                              end)
-                              :catch(function(err)
-                                fail_unlocked("plugin reconnection", tostring(err))
-                              end)
-                          end)
-                        end
-                      end)
-                    end)
-                  end
-                end)
-              end
-            end)
-          end
-        end)
-      end)
+  local record = local_tui
+  require("mkchad.opencode.controls")
+    .dispatch(record.server, record.launch_id, record.target, action, function()
+      return local_tui == record and record.epoch == test_hooks.local_tui_epoch and tui_valid()
     end)
-  end)
+    :next(function(result)
+      record.target = result.target
+      record.server = result.server
+      record.scope_directory = result.target.location.directory
+      record.ready = true
+      callback(true, "OpenCode control dispatched; check the selected TUI for confirmation and completion or refusal")
+    end)
+    :catch(function(err)
+      callback(false, tostring(err))
+    end)
 end
 
 local function render_info(
@@ -6434,6 +6198,9 @@ local function render_info(
     or "preferred 4096 on first use"
   local lines = {
     "State directory: " .. paths().root,
+    "Direct controls require: "
+      .. require("mkchad.opencode.contracts").direct_controls.capability
+      .. " (checked per action, independently of version)",
     "Server config: " .. server_config_path,
     "State status: " .. state_status,
     "Launch intent: "
@@ -6586,6 +6353,9 @@ local function show_info()
       "Transport: " .. (state and state.transport or "inactive"),
       "Generation: " .. (state and state.generation or "inactive"),
       "Server version: " .. (state and state.server_version or "unknown"),
+      "Direct controls require: "
+        .. require("mkchad.opencode.contracts").direct_controls.capability
+        .. " (checked per action, independently of version)",
       "Plugin SSE: " .. (server and server.connected and "connected" or "disconnected"),
       "Local TUI: "
         .. (
@@ -7157,7 +6927,20 @@ local function complete_opencode(arg_lead, cmdline)
   end
   return vim.tbl_filter(function(action)
     return vim.startswith(action, arg_lead)
-  end, { "ask", "info", "move", "reload", "select", "start", "stop", "toggle" })
+  end, {
+    "ask",
+    "info",
+    "move",
+    "inspect",
+    "resync",
+    "reload-context",
+    "change-directory",
+    "reload",
+    "select",
+    "start",
+    "stop",
+    "toggle",
+  })
 end
 
 local function run_opencode_command(opts)
@@ -7177,8 +6960,8 @@ local function run_opencode_command(opts)
     end)
   elseif action == "info" then
     show_info()
-  elseif action == "reload" then
-    reload_current_directory(function(ok, message)
+  elseif require("mkchad.opencode.contracts").direct_controls.commands[action] then
+    direct_control(action, function(ok, message)
       notify(message, ok and vim.log.levels.INFO or vim.log.levels.WARN)
     end)
   elseif action == "move" then
@@ -7204,7 +6987,7 @@ if not lifecycle_only then
           and local_tui.ready
           and local_tui.epoch == test_hooks.local_tui_epoch
           and local_tui.url == server.url
-          and local_tui.scope_directory == server.protocol.directory
+          and test_hooks.scope_editor(server, local_tui)
         then
           return { launchID = local_tui.launch_id }
         end
@@ -7270,14 +7053,17 @@ if not lifecycle_only then
     desc = "Show live OpenCode server information without starting it",
     force = true,
   })
-  vim.api.nvim_create_user_command("OpenCodeReload", function()
-    reload_current_directory(function(ok, message)
-      notify(message, ok and vim.log.levels.INFO or vim.log.levels.WARN)
-    end)
-  end, {
-    desc = "Reload the current OpenCode directory instance without restarting the shared server",
-    force = true,
-  })
+  for name, action in pairs {
+    OpenCodeInspect = "inspect",
+    OpenCodeResync = "resync",
+    OpenCodeReloadContext = "reload-context",
+    OpenCodeChangeDirectory = "change-directory",
+    OpenCodeReload = "reload",
+  } do
+    vim.api.nvim_create_user_command(name, function()
+      run_opencode_command { fargs = { action } }
+    end, { desc = "Dispatch selected-session OpenCode " .. action .. " through the paired TUI", force = true })
+  end
 end
 
 -- Narrow test seam for the headless lifecycle regression script. It is only
@@ -7349,7 +7135,7 @@ if vim.g.mkchad_opencode_test_api then
     signal_process = signal_process,
     ensure_local_tui = ensure_local_tui,
     close_local_tui = close_local_tui,
-    reload_current_directory = reload_current_directory,
+    direct_control = direct_control,
     show_info = show_info,
     stop_shared_server = stop_shared_server,
     restart_broker = test_hooks.restart_broker,

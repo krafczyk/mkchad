@@ -1,10 +1,37 @@
 -- Run with isolated XDG paths.  This is intentionally direct mode so the
 -- command contract can be exercised without Java or a container runtime.
+-- Set MKCHAD_STANDALONE_HELP_ONLY=1 to check help without the backend fixture.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local root = vim.fs.dirname(vim.fs.dirname(source))
 package.path = vim.fs.joinpath(root, "?.lua") .. ";" .. package.path
-local test_paths = require "tests.opencode_test_paths"
 local entrypoint = vim.fs.joinpath(root, "lua", "mkchad", "opencode", "command.lua")
+local nvim = assert(vim.fn.exepath "nvim" ~= "" and vim.fn.exepath "nvim")
+
+local function assert_help(help)
+  assert(help.code == 0 and help.stdout == table.concat({
+    "Usage: mkchad-opencode-server start [--json]",
+    "       mkchad-opencode-server status [--json] [--host-evidence-v1 BASE64URL]",
+    "       mkchad-opencode-server stop [--json]",
+    "       mkchad-opencode-server restart-broker [--json]",
+    "       mkchad-opencode-server clear [--json]",
+    "       mkchad-opencode-server kill [--json]",
+    "       mkchad-opencode-server --help",
+    "Session inspection/re-sync/context/directory/guarded reload use the paired editor/TUI controls; these lifecycle commands do not reload sessions.",
+    "",
+  }, "\n"), help.stderr .. help.stdout)
+end
+
+if vim.env.MKCHAD_STANDALONE_HELP_ONLY == "1" then
+  assert_help(
+    vim
+      .system({ nvim, "--headless", "-u", "NONE", "--cmd", "set rtp^=" .. root, "-l", entrypoint, "--", "--help" })
+      :wait(40000)
+  )
+  print "opencode standalone help tests passed"
+  return
+end
+
+local test_paths = require "tests.opencode_test_paths"
 local _, xdg_roots = test_paths.create_xdg_roots(vim.env.MKCHAD_TEST_ROOT, {
   XDG_CONFIG_HOME = vim.env.XDG_CONFIG_HOME,
   XDG_STATE_HOME = vim.env.XDG_STATE_HOME,
@@ -13,7 +40,6 @@ local _, xdg_roots = test_paths.create_xdg_roots(vim.env.MKCHAD_TEST_ROOT, {
 local state_home = xdg_roots.XDG_STATE_HOME
 local config_home = xdg_roots.XDG_CONFIG_HOME
 local runtime_home = xdg_roots.XDG_RUNTIME_DIR
-local nvim = assert(vim.fn.exepath "nvim" ~= "" and vim.fn.exepath "nvim")
 local fake_bin = vim.fs.joinpath(state_home, "fake-bin")
 local config_dir = vim.fs.joinpath(config_home, "mkchad")
 local server_config = vim.fs.joinpath(config_dir, "opencode-server.json")
@@ -425,17 +451,7 @@ end
 
 local clear_human = invoke "clear"
 assert(clear_human.code == 0 and clear_human.stdout == "clear: inactive\n", clear_human.stderr)
-local help = invoke "--help"
-assert(help.code == 0 and help.stdout == table.concat({
-  "Usage: mkchad-opencode-server start [--json]",
-  "       mkchad-opencode-server status [--json] [--host-evidence-v1 BASE64URL]",
-  "       mkchad-opencode-server stop [--json]",
-  "       mkchad-opencode-server restart-broker [--json]",
-  "       mkchad-opencode-server clear [--json]",
-  "       mkchad-opencode-server kill [--json]",
-  "       mkchad-opencode-server --help",
-  "",
-}, "\n"), help.stderr)
+assert_help(invoke "--help")
 for _, argv in ipairs { { "start", "--json", "unexpected" }, { "clear", "--json", "unexpected" }, { "kill", "--bad" } } do
   local invalid = invoke(unpack(argv))
   assert(invalid.code == 2 and invalid.stdout == "", "usage failure emitted machine output")

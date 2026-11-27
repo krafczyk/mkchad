@@ -73,7 +73,7 @@ local fake_target = vim.fs.joinpath(paths.root, "opencode-real")
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, signal, socket, sys, threading",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
   "expected = b'Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode())",
   "retry_marker = os.environ.get('MKCHAD_OPENCODE_FAIL_ONCE')",
   "if retry_marker and not os.path.exists(retry_marker): open(retry_marker, 'w').close(); raise SystemExit(0)",
@@ -90,7 +90,7 @@ vim.fn.writefile({
   "      authorization = next((line.split(b':', 1)[1].strip() for line in data.split(b'\\r\\n')[1:] if line.lower().startswith(b'authorization:')), b'')",
   "      if authorization != expected:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
-  "      body = json.dumps(dict(version='2.0.26-mkchad.0', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
+  "      body = json.dumps(dict(version='2.0.26-mkchad.1', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
   "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=serve, args=(client,), daemon=True).start()",

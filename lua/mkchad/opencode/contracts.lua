@@ -8,10 +8,22 @@ local M = {
   opencode_nvim_revision = "37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac",
   managed_protocol = {
     family = "v2",
-    version = "2.0.26-mkchad.0",
+    version = "2.0.26-mkchad.1",
     username = "opencode",
     info_path = "/api/info",
     required_capabilities = { "persistentPty" },
+  },
+  -- U23 checks native methods/capture, independently of the managed version.
+  -- This is a required consumer contract, not an /api/info capability flag.
+  direct_controls = {
+    capability = "mkchad.session-controls.u22",
+    commands = {
+      inspect = "session.inspect",
+      resync = "session.resync",
+      ["reload-context"] = "session.reload-context",
+      ["change-directory"] = "session.change-directory",
+      reload = "project.reload",
+    },
   },
   relationships = {
     {

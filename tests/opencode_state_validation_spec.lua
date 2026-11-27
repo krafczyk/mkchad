@@ -281,7 +281,9 @@ for _, fixture in ipairs {
 
     local ok, err = pcall(lifecycle.show_info)
     assert(ok, fixture[1] .. " " .. test[1] .. " crashed info: " .. tostring(err))
-    local reload_ok = await(lifecycle.reload_current_directory)
+    local reload_ok = await(function(done)
+      lifecycle.direct_control("reload", done)
+    end)
     assert(not reload_ok, fixture[1] .. " " .. test[1] .. " reached reload requests")
 
     local before = #notifications
@@ -450,7 +452,9 @@ local future = { schema = 5, sentinel = "preserve" }
 write_json(paths.state, future)
 assert(select(2, lifecycle.read_state()) == "unsupported schema")
 assert(pcall(lifecycle.show_info))
-assert(not await(lifecycle.reload_current_directory))
+assert(not await(function(done)
+  lifecycle.direct_control("reload", done)
+end))
 local before = #notifications
 lifecycle.stop_shared_server()
 assert(vim.wait(3000, function()

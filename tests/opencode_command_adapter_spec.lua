@@ -6,7 +6,7 @@ local log = vim.fs.joinpath(root, "command-actions.log")
 local selected_binary = vim.fs.joinpath(root, "selected-opencode")
 
 assert(vim.fn.mkdir(root, "p", 448) ~= 0 or vim.uv.fs_stat(root))
-vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.0\\n'" }, selected_binary)
+vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.1\\n'" }, selected_binary)
 assert(vim.uv.fs_chmod(selected_binary, 493))
 vim.env.MKCHAD_SELECTED_BINARY = selected_binary
 vim.env.OPENCODE_PASSWORD = "synthetic-attachment-secret"
@@ -16,7 +16,7 @@ vim.fn.writefile({
   "action = sys.argv[1]",
   "with open(os.environ['MKCHAD_COMMAND_LOG'], 'a') as output: output.write(action + '\\n')",
   "if action == 'status':",
-  "  if os.environ.get('MKCHAD_STATUS_MODE') == 'healthy': print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'http://127.0.0.1:4096', 'transport': 'loopback-http', 'generation': 'external-generation', 'ca_cert': None, 'server_version': '2.0.26-mkchad.0', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
+  "  if os.environ.get('MKCHAD_STATUS_MODE') == 'healthy': print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'http://127.0.0.1:4096', 'transport': 'loopback-http', 'generation': 'external-generation', 'ca_cert': None, 'server_version': '2.0.26-mkchad.1', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
   "  elif os.environ.get('MKCHAD_STATUS_MODE') == 'unhealthy': print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'unhealthy', 'state': None, 'diagnostic': {'code': 'broker_running_pending', 'message': 'broker-running-pending'}}))",
   "  elif os.environ.get('MKCHAD_STATUS_MODE') == 'stopping': print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'stopping', 'state': None, 'diagnostic': {'code': 'broker_stopping', 'message': 'broker-stopping'}}))",
   "  else: print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'inactive', 'state': None}))",
@@ -34,7 +34,7 @@ vim.fn.writefile({
   "  if mode == 'slow': time.sleep(0.3); generation = 'stale-generation'",
   "  elif mode == 'valid2': generation = 'new-generation'",
   "  else: generation = 'external-generation'",
-  "  print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'https://127.0.0.1:4096' if mode == 'tls' else 'http://127.0.0.1:4096', 'transport': 'tls-proxy' if mode == 'tls' else 'loopback-http', 'generation': generation, 'ca_cert': os.environ.get('MKCHAD_COMMAND_CA') if mode == 'tls' else None, 'server_version': '2.0.26-mkchad.0', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
+  "  print(json.dumps({'schema': 1, 'ok': True, 'command': action, 'status': 'healthy', 'state': {'url': 'https://127.0.0.1:4096' if mode == 'tls' else 'http://127.0.0.1:4096', 'transport': 'tls-proxy' if mode == 'tls' else 'loopback-http', 'generation': generation, 'ca_cert': os.environ.get('MKCHAD_COMMAND_CA') if mode == 'tls' else None, 'server_version': '2.0.26-mkchad.1', 'executable': os.environ['MKCHAD_SELECTED_BINARY']}}))",
 }, fixture)
 assert(vim.uv.fs_chmod(fixture, 493))
 
@@ -155,7 +155,7 @@ expect_start_failure "legacy"
 
 vim.env.MKCHAD_COMMAND_MODE = "valid"
 local ok, err, state = await(api.command_adapter_ensure)
-assert(ok and not err and state.generation == "external-generation" and state.server_version == "2.0.26-mkchad.0")
+assert(ok and not err and state.generation == "external-generation" and state.server_version == "2.0.26-mkchad.1")
 local url
 vim.g.opencode_opts.server.url(function(value)
   url = value
@@ -188,7 +188,7 @@ assert(status == "inactive", "status was not delegated to the command")
 vim.env.MKCHAD_STATUS_MODE = "healthy"
 local healthy_status, healthy_state = await(api.command_adapter_status)
 assert(
-  healthy_status == "healthy" and healthy_state.server_version == "2.0.26-mkchad.0",
+  healthy_status == "healthy" and healthy_state.server_version == "2.0.26-mkchad.1",
   "status omitted server version"
 )
 vim.env.MKCHAD_STATUS_MODE = "unhealthy"
@@ -218,7 +218,8 @@ assert(
 )
 vim.notify = original_notify
 vim.env.MKCHAD_STATUS_MODE = nil
-assert(info:find("Server version: 2.0.26-mkchad.0", 1, true), "OpenCodeInfo omitted server version")
+assert(info:find("Server version: 2.0.26-mkchad.1", 1, true), "OpenCodeInfo omitted server version")
+assert(info:find("mkchad.session-controls.u22", 1, true), "OpenCodeInfo omitted the separate control contract")
 local attached, closed = 0, false
 local attachments = {}
 package.loaded["snacks.terminal"] = {
@@ -289,7 +290,7 @@ local mixed_ok, mixed_err = await(function(done)
 end)
 assert(not mixed_ok and mixed_err:find("pinned v2", 1, true), "replaced selected TUI binary was not refused")
 assert(attached == 2, "incompatible binary launched a replacement TUI")
-vim.fn.writefile({ "#!/bin/sh", "sleep 0.3", "printf 'opencode v2.0.26-mkchad.0\\n'" }, selected_binary)
+vim.fn.writefile({ "#!/bin/sh", "sleep 0.3", "printf 'opencode v2.0.26-mkchad.1\\n'" }, selected_binary)
 local interrupted_attachment
 api.ensure_local_tui(state, function(value)
   interrupted_attachment = value
@@ -299,7 +300,7 @@ assert(vim.wait(2000, function()
   return interrupted_attachment ~= nil
 end, 10))
 assert(interrupted_attachment == false and attached == 2, "stop did not cancel pending binary verification/attachment")
-vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.0\\n'" }, selected_binary)
+vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.1\\n'" }, selected_binary)
 closed = false
 vim.cmd "OpenCodeStop"
 assert(

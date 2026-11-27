@@ -40,6 +40,7 @@ local function usage()
     "       mkchad-opencode-server clear [--json]",
     "       mkchad-opencode-server kill [--json]",
     "       mkchad-opencode-server --help",
+    "Session inspection/re-sync/context/directory/guarded reload use the paired editor/TUI controls; these lifecycle commands do not reload sessions.",
   }, "\n")
 end
 

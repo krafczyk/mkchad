@@ -5,7 +5,7 @@ local plugin = assert(arg[2], "pass the qualified local opencode.nvim path")
 vim.opt.runtimepath:append(plugin)
 local root = assert(vim.env.XDG_STATE_HOME, "use isolated roots")
 local binary = vim.fs.joinpath(root, "selected-opencode")
-vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.0\\n'" }, binary)
+vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.1\\n'" }, binary)
 assert(vim.uv.fs_chmod(binary, 493))
 vim.env.OPENCODE_PASSWORD = "synthetic-pairing-secret"
 vim.g.mkchad_opencode_test_api = true
@@ -26,7 +26,7 @@ local state = {
   ca_path = vim.fs.joinpath(root, "fixture-ca.pem"),
   certificate_identity = "fixture-certificate",
   generation = "shared-backend-unchanged",
-  server_version = "2.0.26-mkchad.0",
+  server_version = "2.0.26-mkchad.1",
   executable = binary,
 }
 local directory = vim.fn.getcwd()
@@ -233,7 +233,18 @@ assert(await(function(done)
   api.ensure_local_tui(state, done)
 end))
 assert(current_launch == retry_launch, "registration retry launched a duplicate TUI")
+local foreign = {
+  url = state.url,
+  protocol = { directory = directory },
+  target = { clientID = "another-client" },
+  disconnect = function()
+    error "closing the owned TUI disconnected another client's subscription"
+  end,
+}
+Server.connected, Server.connecting = foreign, foreign
 api.close_local_tui()
+assert(Server.connected == foreign and Server.connecting == foreign, "owned close cleared foreign subscriptions")
+Server.connected, Server.connecting = nil, nil
 
 session_failure = true
 local posts_before, launches_before = session_posts, #launched

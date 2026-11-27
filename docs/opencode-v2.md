@@ -1,4 +1,4 @@
-# OpenCode v2 editor/CE pilot (U17)
+# OpenCode v2 editor/CE pilot and selected-session controls
 
 The disposable Checkpoint A pilot passed on Linux x64/CPU with the exact local
 components and installed evidence below. This is not publication or live adoption,
@@ -37,8 +37,10 @@ leaves the local terminal available; a later explicit action can resolve the
 same launch without creating another Session or terminal.
 
 `server.editor(server)` returns only the owned, ready launch selector at the
-matching URL and canonical directory. U16 resolves and captures the complete
-client/tab/generation/Session target **for each interaction**, including before
+matching URL. Preparation resolves that same launch again after native selection
+or movement, and the selector aligns the editor Server with its canonical
+Location using the existing target API, without changing Neovim cwd. U16 resolves
+and captures the complete client/tab/generation/Session target **for each interaction**, including before
 opening editor UI. It retains U14's stale-target, TTL and receipt semantics;
 completion/command acknowledgment is not provider completion. Changing the
 native selection can yield a fresh target for a new interaction, never retarget
@@ -215,9 +217,136 @@ security hardening or conformance suite is part of this boundary.
 
 ## Pilot boundary
 
-Checkpoint A covers the disposable lifecycle/TLS, native CE, and exact-target
-editor/TUI development pilot through U17, qualified above on Linux x64/CPU.
-Unfinished S5-S7 functionality is excluded: direct scoped controls/reload,
-compaction ceiling, final source configuration and public pins, database tooling
-and migration, final release/image/architecture qualification, deployment and
-adoption/rollback. Existing v1 control commands are not v2 pilot parity evidence.
+Checkpoint A's historical evidence covers the disposable lifecycle/TLS, native
+CE, and exact-target editor/TUI development pilot through U17 on Linux x64/CPU.
+The U24 evidence below adds direct controls on the newer U22 installed candidate;
+the U14 binary above is not controls evidence. Final source configuration/public
+pins, database tooling/migration, final release/image/architecture qualification,
+deployment and adoption/rollback remain later work. U18's compaction source port
+has separate owning evidence; effective production configuration remains U31.
+
+## U24 selected-session controls
+
+The [command table](../README.md#opencode-shared-server) exposes all five U23
+actions through the already-owned terminal. `lua/mkchad/opencode/controls.lua`
+uses the current opencode.nvim transport and U14 exact-target command receipt;
+it does not duplicate the adapter's dialogs, mutation/blocker policy or U22
+Client reconciliation. No new Protocol/Server API or native validator was added.
+
+Controls and ordinary editor preparation share bounded observational resolution:
+first resolve the owned launch in the known Location. A healthy successor there
+does not depend on the former Session surviving. If the launch left that Location,
+inspect the former exact Session for durable placement and same-Project directory
+hints, deduplicate those Locations, and require a unique, freshly rechecked owned
+launch. A control then inspects the fresh selected Session before dispatch. The
+prior ID and directory hints supply no selection authority; native registration
+does. A pairing timeout can be recovered by a later explicit observational control
+while the same terminal remains alive. Missing/old inspection shape and stale
+placement refuse before a control is dispatched. The native bridge rechecks the entire target
+and reachable command before dispatch. U23 separately checks callable generated
+control methods and native `captureSession()`; absent/old hosts cannot invoke a
+fallback mutation. UI replacement or terminal closure fences pending work.
+
+`contracts.direct_controls.capability = "mkchad.session-controls.u22"` names
+that **required consumer contract**. It is not an advertised `/api/info` flag,
+an installed-provenance attestation or a new authorization principal. Info reports
+the requirement independently of numeric version, not as a verified installed
+capability. The selected managed binary baseline is now `2.0.26-mkchad.1`, matching
+the measured U22 candidate. Old `.0`, stock numeric v2 and mixed v1 binaries fail
+managed version admission; matching versions still need actual control/target
+capability. Public editor pins remain the preserved U17 selection until U32.
+
+The host returns dispatch acknowledgment, never asynchronous control completion.
+U23's selected native UI presents inspection/counts, confirmation/directory input,
+refusal, precommit/reset failure, completion/no-op, confirmed completion plus
+local repair failure, and uncertain response loss. The host never retries a
+mutation/command; U14 may only observe the original receipt. There is no new
+prompt, provider request, terminal replacement, shared restart, global reload
+or v1 `/instance/dispose` path. An inactive/unpaired invocation is actionable
+`target-required`, with no implicit launch. Terminal closure invalidates the
+paired editor subscription even after a control changed its Location.
+
+### S5 fork dispositions and consumer evidence
+
+These are component-scoped port dispositions, not the final U32 admission matrix.
+
+| Preserved customization | Disposition and evidence |
+| --- | --- |
+| Session/exact-Location admission and aggregate inspection | **Ported** in native U19/U20/U35; owning [native v2 guide](../../opencode/docs/mkchad/v2-port.md) records deterministic Core/Server tests, races, counts and separate pending categories. U24 uses the generated inspection shape and exact selected target. |
+| Atomic eligible directory placement/registration/context reset | **Ported** in native U20; U22 shared repair follows durable placement; U23 adapter sends inspected `expectedSource`. U23's installed smoke proves same-ID/history movement and exact post-move reload. U24 focused tests prove its command mapping and durable placement independent of editor cwd. |
+| Quiescent selected-session context reload | **Ported** in U21; U22/U23 own reconciliation and truthful typed outcomes. U24 installed TLS smoke executes the real context command with zero provider calls and unchanged history. |
+| Guarded selected-Location reload | **Ported** in U35/U22/U23; U24 removes host v1 disposal and delegates `project.reload`. Installed U24 confirms the selected recognized worktree differs from editor cwd and Project primary, reload completes, and backend identity/TLS/history/draft survive. |
+| Exact Client/App/TUI re-sync and history/draft/viewport preservation | **Ported** in U14–U17/U22; U22 owning guide records Client/OpenTUI/browser evidence. U23 installed proof and U24 TLS smoke exercise the consumer; U24 neither rebuilds Client caches nor replaces the TUI. |
+| CE child cards, role labels and running/completed navigation | **Ported** in U11/U22; reuse their unchanged source/native/browser evidence. U24 changes no CE API, routing, receipt or card implementation; the U17 deterministic CE serving receipt above remains scoped to its measured artifact. |
+
+Native U22 source is `795e88fba7b7bb51755873af52672a8281ceeca8`; U23 adapter source
+is `43eff7221419a8d3549f664263a9e28a922b19c2`. The installed U22 executable is
+`/tmp/mkchad-v1/opencode-v2-port/u3/u23-installed-coordinator-final/managed-install/node_modules/opencode-ai/bin/opencode`,
+SHA-256 `8de703a666559976cff321b725482778d02f2f5cf1d8256a096fa35b4a362c5b`.
+The actual U23 `dist/tui.js` SHA-256 is
+`43fb4a0965f7d7d9c2c16ff33171f26f0951ea3b7292511e1ebfcaecc5ed2414`.
+U24 uses the current local editor from the U17 table; the full compatible pin
+matrix, release/config conversion and architecture admission belong to U32 and
+their declared owners, not this local evidence.
+
+### Runnable installed TLS recipe
+
+Task-local `installed-smoke.py` and `installed-client.lua` under
+`/tmp/mkchad-v1/opencode-v2-port/u24` are the small representative driver. Run with
+a **new unique label** through its supplied supervisor:
+
+```sh
+python3 -B /tmp/mkchad-v1/opencode-v2-port/u24/run.py u24-accept-new \
+  /tmp/mkchad-v1/opencode-v2-port/u24 300 \
+  /usr/bin/env U24_MOVEMENT_CONTINUATION=1 \
+  /usr/bin/python3 -B /tmp/mkchad-v1/opencode-v2-port/u24/installed-smoke.py
+```
+
+Prerequisites are that exact installed binary and actual adapter artifact, current
+local opencode.nvim, the existing U15 Snacks fixture, `/usr/sbin/nvim`, Python 3,
+curl, Git, OpenSSL/keytool and the existing Java 21. The prior U23 synthetic Git
+fixture supplies only committed history to a task-local clone; no new staging or
+commits occur. No second OpenCode source/dependency tree or binary copy/install
+is created. The native v2 TUI plugin is selected in isolated `cli.json`'s
+`plugins` array; `tui.json` is not used.
+
+The copied MkChad standalone command and lifecycle/TLS broker own backend startup
+and stop. The host adapter uses its standalone-command fallback, with a small
+task-private shell entrypoint; the fixture does not pretend to be an in-image
+container deployment. Actual editor pairing/selection, draft append, host inspect,
+re-sync, context reload, and guarded reload run in the real Snacks terminal. An
+independent authenticated HTTPS observer checks exact Session, worktree
+classification/counts, retained imported transcript, unrelated Session and stable
+backend/generation/CA. A local sentinel counts unexpected provider requests.
+
+Authoritative installed run `h24done` passed against the final candidate with
+zero provider requests, successful managed stop, no timeout and no remaining
+child handles. Its `runs/h24done/t/smoke/proof.json` and terminal observations
+retain the evidence. Neovim stayed in the primary checkout while the selected
+Session occupied a worktree. After the controls completed, the independent TLS
+client performed one eligible native directory mutation; ordinary editor append,
+fresh capture and re-sync then followed the same Session to its new worktree.
+The terminal/client, backend/generation/CA, existing draft, imported transcript
+and unrelated Session survived. U23's installed proof separately covers its
+directory-input dialog and typed movement outcomes. This representative flow
+does not repeat every focused counterfactual.
+
+Nine review lenses and an independent validator identified and repaired moved
+editor pairing, deletion of a formerly selected Session, cross-worktree selection
+and an outdated help expectation. Regression tests observed the failures before
+the fixes. Cross-model corroboration was unavailable; local adversarial review
+covered that lens. Reuse simplification consolidated the command aliases.
+
+Authoritative focused contracts/controls/reload/command-adapter/pairing/readiness,
+eight editor/inventory/state/broker consumers, direct and TLS lifecycle,
+broker-startup, subprocess/disclosure, pidfd/process-capture and Java compilation
+plus all three broker classes passed. The help-only assertion and baseline-aware
+StyLua check passed. The aggregate subsystem attempt recorded a missing fixture
+argument for server-config; its corrected standalone rerun `hcfg24` passed.
+Earlier failures remain recorded in task handbacks and receipts: stale editor
+mocks, missing synthetic inputs, Unix socket paths exceeding the platform limit,
+and installed-fixture setup/observation mistakes were repaired without changing
+native policy. Two early failed-fixture services were stopped through their
+recorded lifecycle owners. Unchanged formatting debt is compared to the prior
+revision rather than reformatted into this unit. No final release, image,
+database, source-configuration or live-adoption qualification is implied.

@@ -21,6 +21,9 @@ vim.g.mkchad_opencode_test_api = true
 vim.g.mkchad_opencode_test_server_config = server_config
 dofile(config)
 local lifecycle = vim.g.mkchad_opencode_test_api
+local paired_launch = dofile(vim.fs.joinpath(vim.fs.dirname(arg[0]), "opencode_lifecycle_editor_fixture.lua"))(
+  assert(vim.env.MKCHAD_OPENCODE_TEST_PLUGIN, "pass the qualified local opencode.nvim path via the disclosure driver")
+)
 local paths = lifecycle.paths()
 assert(vim.fn.mkdir(paths.root, "p", 448) ~= 0 or vim.uv.fs_stat(paths.root))
 
@@ -50,7 +53,7 @@ if not candidate then
   vim.fn.writefile({
     "#!/usr/bin/env python3",
     "import base64, json, os, socket, sys, threading",
-    "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.0'); raise SystemExit(0)",
+    "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
     "password = os.environ['OPENCODE_PASSWORD']",
     "username = os.environ.get('OPENCODE_SERVER_USERNAME', 'opencode')",
     "expected = b'Basic ' + base64.b64encode((username + ':' + password).encode())",
@@ -69,7 +72,7 @@ if not candidate then
     "      authorization = next((line.split(b':', 1)[1].strip() for line in head.split(b'\\r\\n')[1:] if line.lower().startswith(b'authorization:')), b'')",
     "      if authorization != expected:",
     "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
-    "      body = json.dumps(dict(version='2.0.26-mkchad.0', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
+    "      body = json.dumps(dict(version='2.0.26-mkchad.1', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
     "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
     "while True:",
     "  client, _ = sock.accept(); threading.Thread(target=handle, args=(client,), daemon=True).start()",
@@ -84,6 +87,7 @@ end
 local terminal_job
 package.loaded["snacks.terminal"] = {
   get = function(command, opts)
+    paired_launch(command)
     if mode == "tls" then
       assert(opts.env and opts.env.NODE_EXTRA_CA_CERTS)
     else
