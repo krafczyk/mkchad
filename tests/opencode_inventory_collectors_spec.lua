@@ -98,7 +98,7 @@ assert(by_id["opencode:selected"].version == "1.18.3-mkchad.7")
 assert(by_id["prereq-curl:installed"].state == "timed_out")
 assert(synthetic.summary.evaluations.unknown >= 1)
 assert(
-  by_id["opencode-nvim:declared"].identity == "37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac",
+  by_id["opencode-nvim:declared"].identity == "52d848181a8b1fd9f57500666651b26184250dfc",
   "inventory did not report the parent-authoritative opencode.nvim revision"
 )
 
@@ -109,6 +109,20 @@ assert(
   scratch_stat.type == "directory" and scratch_stat.uid == vim.uv.getuid() and bit.band(scratch_stat.mode, 18) == 0
 )
 local fixture = vim.fs.joinpath(scratch_root, "inventory-package-fixture-" .. vim.fn.getpid())
+-- Probe fixtures must not depend on the host's system-executable trust layout.
+local fixture_tools = vim.fs.joinpath(fixture, "probe-tools")
+assert(vim.fn.mkdir(fixture_tools, "p", 448) ~= 0)
+local fixture_git = vim.fs.joinpath(fixture_tools, "git")
+assert(vim.uv.fs_copyfile(assert(vim.uv.fs_realpath(vim.fn.exepath "git")), fixture_git))
+assert(vim.uv.fs_chmod(fixture_git, 448))
+vim.env.PATH = fixture_tools .. ":" .. vim.env.PATH
+local collect_async = collectors.collect_async
+collectors.collect_async = function(options, callback)
+  options = vim.tbl_extend("force", {}, options, {
+    trusted_executable_roots = vim.list_extend(vim.deepcopy(options.trusted_executable_roots or {}), { fixture_tools }),
+  })
+  return collect_async(options, callback)
+end
 local drift_image_root = vim.fs.joinpath(fixture, "drift-image")
 local drift_manifest = vim.fs.joinpath(drift_image_root, "component-manifest.json")
 assert(vim.fn.mkdir(drift_image_root, "p", 448) ~= 0)

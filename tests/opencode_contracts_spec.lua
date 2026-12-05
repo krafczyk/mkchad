@@ -5,7 +5,7 @@ vim.opt.runtimepath:prepend(root)
 package.loaded["mkchad.opencode.contracts"] = nil
 
 local contracts = require "mkchad.opencode.contracts"
-local expected_revision = "37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac"
+local expected_revision = "52d848181a8b1fd9f57500666651b26184250dfc"
 
 assert(contracts.opencode_nvim_revision == expected_revision, "owner declaration must pin the parent gitlink revision")
 assert(contracts.deployment_interlock_schema == 1, "owner declaration must identify the host deployment lock contract")
@@ -27,5 +27,11 @@ assert(
   plugin_source:find("commit = opencode_contracts.opencode_nvim_revision", 1, true),
   "Lazy plugin specification must consume the owner declaration"
 )
+
+local config = vim.json.decode(table.concat(vim.fn.readfile(vim.fs.joinpath(root, "opencode.jsonc")), "\n"))
+assert(config.plugin == nil and config.plugins == nil, "MkChad must not reload the legacy usage entrypoint")
+assert(config.compaction.auto and config.compaction.buffer == 20000 and config.compaction.keep.tokens == 8000)
+assert(config.compaction.prune == nil and config.compaction.reserved == nil)
+assert(config.compaction.max_tokens == nil, "the global host configuration owns its compaction ceiling")
 
 print "opencode contract tests passed"

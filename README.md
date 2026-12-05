@@ -8,9 +8,12 @@
 
 The [v2 integration guide](docs/opencode-v2.md) documents U17's managed launch
 pairing and installed Checkpoint A evidence, plus U24's direct-control consumer
-and representative installed TLS evidence. Final component admission is owned
-by U32. The ordinary public editor pin has not yet been updated for this
-unpublished candidate.
+and representative installed TLS evidence. Branch `mkchad-v1-2` now selects the
+ported editor revision `52d84818...` and managed release `2.0.26-mkchad.1` for
+the operator's next test. Pair it with Schumann's `schumann-mkchad-v1-2` source
+configuration, including native CE, reload and usage plugins. See the guide's
+[source-branch test procedure](docs/opencode-v2.md#source-branches-for-the-next-container-test).
+Final image/deployment qualification remains separate from these source selections.
 
 ### Pinned v2 launch adapter (U4)
 

@@ -69,11 +69,12 @@ or the affected operation's explicit refusal. Neither a CE package version nor
 an inventory `tested-with` declaration replaces these gates. See CE's owning
 [v2 contract](../../compound-engineering/docs/integrations/opencode-v2.md).
 
-The local candidate selections below are evidence identities, **not public
-plugin pins**. The ordinary Lazy recipe still pins
-`37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac`; that preserved public selection lacks
-the v2 editor API and is intentionally refused by this source integration.
-Publication and reviewed public pin changes belong to later integration.
+The historical candidate selections below retain their original evidence
+identities. The source branch now pins the ported editor
+`52d848181a8b1fd9f57500666651b26184250dfc`, which is published on its
+`mkchad-v1-2` prerequisite branch. Historical pin
+`37033dc157ac4c05c1e1525fe2fc9e87ae83e2ac` lacks the v2 editor API and is
+intentionally refused. Updating npm alone does not update the editor selection.
 The editor inventory's historical `1.17.4` tested baseline is also not a v2
 candidate admission claim.
 
@@ -84,7 +85,7 @@ candidate admission claim.
 | Native U14 source | `/data1/matthew/Projects/mkchad/opencode`, `5c5cbaf8e26e5ad8a2e53f71d386d13c04004575`, `2.0.26-mkchad.0` | Authoritative bridge source; reused measured artifact, no U17 native rebuild |
 | Installed U14 binary | `/data1/matthew/mkchad-v1-v2/u14/install01/node_modules/opencode-ai/bin/opencode` | SHA-256 `d25c937b744a3fe2a8d7696782ce800b7d9eeea5d789fdb95364583b0d4ddde9`; actual managed backend and TUI in `a1` |
 | Local native CE candidate | `/data1/matthew/Projects/mkchad/compound-engineering`, `eb1725c769469e031ed140c054da3b1236dd530c` | Actual `setup()`, prepare/dispatch and verified serving receipt on the editor's managed TLS backend in `a1` |
-| Old public editor pin / mixed v1 server | Preserved recipe above / native `1.x` | Unsupported; explicit component or pinned-v2 refusal before editor action |
+| Historical old editor pin / mixed v1 server | `37033dc...` / native `1.x` | Unsupported; explicit component or pinned-v2 refusal before editor action |
 
 ## Minimal isolated native-v2 configuration
 
@@ -254,7 +255,8 @@ the requirement independently of numeric version, not as a verified installed
 capability. The selected managed binary baseline is now `2.0.26-mkchad.1`, matching
 the measured U22 candidate. Old `.0`, stock numeric v2 and mixed v1 binaries fail
 managed version admission; matching versions still need actual control/target
-capability. Public editor pins remain the preserved U17 selection until U32.
+capability. The source branch now selects the ported editor above; final
+container/deployment and inventory qualification remains a separate boundary.
 
 The host returns dispatch acknowledgment, never asynchronous control completion.
 U23's selected native UI presents inspection/counts, confirmation/directory input,
@@ -350,3 +352,68 @@ native policy. Two early failed-fixture services were stopped through their
 recorded lifecycle owners. Unchanged formatting debt is compared to the prior
 revision rather than reformatted into this unit. No final release, image,
 database, source-configuration or live-adoption qualification is implied.
+
+## Source branches for the next container test
+
+The configuration changes are on MkChad `mkchad-v1-2` and host configuration
+`schumann-mkchad-v1-2`. They prepare the existing managed workflow for an operator
+trial; they do not change the live checkout, lazy lock, npm prefix or processes.
+
+| Selection | Required source/value |
+| --- | --- |
+| Managed binary | Released `2.0.26-mkchad.1` in the selected image's writable prefix |
+| Editor adapter | `opencode.nvim` commit `52d848181a8b1fd9f57500666651b26184250dfc` |
+| CE server plugin | `eb1725c769469e031ed140c054da3b1236dd530c` in the host's `opencode.jsonc` |
+| Direct selected-session TUI adapter | `43eff7221419a8d3549f664263a9e28a922b19c2` in the host's `cli.json` |
+| Codex usage | npm `opencode-codex-usage@2.2.2`, native server/TUI wrapper directories in the selected prefix |
+
+Schumann's configuration documents the x64/Node24 auxiliary paths and exact npm
+install command. Its global file owns the 500K ceiling, model variants, depth2,
+ordered permissions and CE policy. MkChad's additional `opencode.jsonc` retains
+automatic compaction with 20K buffer/8K keep and does not override that ceiling.
+The old `opencode-codex-usage@latest` server hook is removed from this additional
+layer; the host config selects the published package's native-v2 entries instead.
+
+After selecting these source branches in the operator's actual checkouts:
+
+1. Stop the old shared generation through its existing lifecycle owner before
+   replacing the selected package/configuration. Closing a TUI is not a stop.
+2. Retain the original v1 database/sidecars/configuration/credential set. Migration
+   changes the copy used by v2; rollback uses the retained v1 original.
+3. Install the released binary and usage package inside the intended `nvim_shell`
+   writable prefix, then update only the `opencode.nvim` Lazy selection. A retained
+   old lazy lock or installed editor is not upgraded by an npm install. This source
+   change does not rewrite `lazy-lock.json`.
+4. Start through `mkchad-opencode-server start` or `:OpenCodeStart`. The managed
+   owner starts foreground `serve`; the editor attaches with explicit `--server`,
+   exact initial Session and owned launch ID. Do not use native `service start`,
+   `pair` or a bare `opencode` command as substitutes for this managed launch test.
+5. Check `:OpenCodeInfo`, TUI toggle, editor text/context delivery, CE availability,
+   inspection/re-sync, context/directory/reload controls and `/codex-usage`. Confirm
+   the same managed backend/CA persists across editor/TUI reuse. Finish with an
+   explicit managed stop and restart; the v1 attach/health routes must not appear.
+
+The component collector continues to report original component-owner metadata.
+For example, the editor package's historical `1.17.4` tested baseline is not
+rewritten into v2 evidence by selecting a new pin. Older embedded image metadata,
+unknown cache identities or an incomplete architecture/runtime test can therefore
+still produce unknown/outside-tested-matrix diagnostics. They must remain honest
+until final component-owner/image/deployment qualification; these source branches
+do not relabel them as verified or complete U30-U34.
+
+### Source preparation verification
+
+Focused contracts, inventory/model collection, controls, reload, command adapter,
+pairing, readiness, deployment interlock, direct lifecycle and TLS lifecycle
+fixtures passed. StyLua checks passed for the changed Lua files. The collector
+fixture's original system-Git trust assumption failed on this harness even at the
+unchanged baseline; it now uses a task-owned Git copy with an explicitly trusted
+fixture root. Production executable admission is unchanged. The first interlock
+invocation omitted its synthetic password; the configured rerun passed.
+
+The separate released-binary configuration check observed both source layers and
+the actual native CE/model-policy/usage registrations, plus usage and selected-
+session inspection commands in a real TUI. It used synthetic authentication and
+model metadata with no provider prompts. The lifecycle tests above use their
+existing deterministic fixtures; final installed container/TLS/editor adoption
+remains the operator trial described here.
