@@ -9,6 +9,8 @@
 --- loss using exact recorded process identities and the same bounded pidfd helper.
 --- Editor actions wait for the owned TUI's opaque U14 launch registration; local
 --- terminal closure invalidates pairing independently of shared backend lifetime.
+--- The optional private database setting fills OPENCODE_DB only when no nonempty
+--- environment override exists; native OpenCode owns path resolution and storage.
 local uv = vim.uv
 local config_source = vim.fn.fnamemodify(debug.getinfo(1, "S").source:gsub("^@", ""), ":p")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config_source)))
@@ -888,7 +890,7 @@ local function load_server_config()
       server_config_error = "must contain one JSON object"
       return nil, server_config_error
     end
-    local allowed = { port = true, username = true, password = true, tls_proxy = true }
+    local allowed = { port = true, username = true, password = true, tls_proxy = true, database = true }
     for key in pairs(parsed) do
       if not allowed[key] then
         server_config_error = "contains an unsupported key"
@@ -911,6 +913,10 @@ local function load_server_config()
       server_config_error = "password must be a non-empty control-free string"
       return nil, server_config_error
     end
+    if parsed.database ~= nil and not safe_string(parsed.database, 4096) then
+      server_config_error = "database must be a non-empty control-free string of at most 4096 bytes"
+      return nil, server_config_error
+    end
     if parsed.tls_proxy ~= nil and type(parsed.tls_proxy) ~= "boolean" then
       server_config_error = "tls_proxy must be a JSON Boolean"
       return nil, server_config_error
@@ -924,6 +930,7 @@ local function load_server_config()
     { name = "OPENCODE_PORT", value = config.port and tostring(config.port) or nil },
     { name = "OPENCODE_SERVER_USERNAME", value = config.username },
     { name = "OPENCODE_SERVER_PASSWORD", value = config.password },
+    { name = "OPENCODE_DB", value = config.database },
   }
   for _, setting in ipairs(settings) do
     local name, value = setting.name, setting.value

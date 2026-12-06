@@ -446,20 +446,37 @@ file with mode `0600`. The supported keys are:
   "port": 4096,
   "username": "opencode",
   "password": "a-strong-existing-password",
+  "database": "opencode-stable.db",
   "tls_proxy": true
 }
 ```
 
 See `opencode-server.example.json` for a template. Non-empty
-`OPENCODE_PORT` and password environment variables override the corresponding
-file values. `OPENCODE_SERVER_USERNAME` and the file username may only be
+`OPENCODE_PORT`, `OPENCODE_DB` and password environment variables override the
+corresponding file values. `OPENCODE_SERVER_USERNAME` and the file username may only be
 `opencode`; incompatible usernames are refused even if overridden. `tls_proxy`
 accepts only JSON `true` or `false`, defaults to `true` when absent, and has no
 environment override. Settings are process-cached: restart Neovim after changing
 the file. If a shared server is already running, use `:OpenCodeStop` before
-starting it again so port, authentication, or transport changes take effect.
+starting it again so port, authentication, database, or transport changes take effect.
 MkChad refuses an opposite requested/active transport rather than replacing it;
 stop it, restart Neovim, and start again to make a transport transition.
+
+`database` maps to OpenCode's `OPENCODE_DB` environment variable for both editor
+and standalone managed startup. Use `"opencode-stable.db"` to retain the history
+selected by the current stable-channel v2 release. Relative values resolve under
+`${XDG_DATA_HOME:-$HOME/.local/share}/opencode`, not the project directory;
+absolute paths are used as-is. Values are not shell-expanded: use an absolute
+path rather than `~` or `$HOME`. The optional value must be a non-empty,
+control-free string of at most 4096 bytes. Omission leaves OpenCode's native
+channel-based default unchanged. This setting belongs in `opencode-server.json`,
+beside `password`, not in native `opencode.jsonc` or `cli.json`.
+
+Host launchers explicitly forward a non-empty `OPENCODE_DB` into the container,
+including foreground status. No file is renamed, copied or migrated. A database
+change applies only to a newly started backend; an already-running service is
+not switched or replaced. Stop the existing service and restart clients before
+activating a changed selection, and keep the authoritative database selected.
 
 Without a configured port, the server prefers port `4096` and persists a high
 fallback port when `4096` is occupied. A port set by the config file or

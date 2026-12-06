@@ -5,6 +5,7 @@ vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
 vim.env.OPENCODE_PASSWORD = "synthetic-direct-startup-password"
+vim.env.OPENCODE_DB = "environment database.db"
 
 assert(vim.fn.mkdir(vim.fs.dirname(server_config), "p", 448) ~= 0 or vim.uv.fs_stat(vim.fs.dirname(server_config)))
 vim.fn.writefile({ vim.json.encode { tls_proxy = false } }, server_config)
@@ -45,6 +46,7 @@ end
 
 local fake = vim.fs.joinpath(root, "opencode")
 local spawn_log = vim.fs.joinpath(root, "backend-spawns.log")
+local database_log = vim.fs.joinpath(root, "backend-databases.log")
 local info_mode = vim.fs.joinpath(root, "info-mode")
 vim.fn.writefile({ "ready" }, info_mode)
 vim.fn.writefile({
@@ -52,6 +54,9 @@ vim.fn.writefile({
   "import base64, json, os, socket, sys, threading",
   "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
   "with open(" .. vim.json.encode(spawn_log) .. ", 'a') as out: out.write(str(os.getpid()) + '\\n')",
+  "with open("
+    .. vim.json.encode(database_log)
+    .. ", 'a') as out: out.write(json.dumps(os.environ.get('OPENCODE_DB')) + '\\n')",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
   "def handle(client):",
@@ -108,6 +113,7 @@ assert(state.proxy == nil and state.ca_path == nil and state.certificate_identit
 assert(state.backend.port == state.port)
 assert(lifecycle.process_is_owned(state))
 assert(lifecycle.process_listens_on_port(state.backend.pid, state.port))
+assert(vim.json.decode(vim.fn.readfile(database_log)[1]) == "environment database.db", "backend lost OPENCODE_DB")
 assert(vim.deep_equal(vim.list_slice(tui_command, 1, 4), { fake, vim.fn.getcwd(), "--server", state.url }))
 assert(tui_ca == nil, "direct TUI received a TLS CA setting")
 assert(vim.g.opencode_opts.server.ca_cert() == nil, "direct plugin state exposed a CA")
@@ -177,19 +183,25 @@ stop_state(state)
 local direct_password = "direct-test-password-not-for-output"
 vim.env.OPENCODE_PASSWORD = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
-vim.fn.writefile(
-  { vim.json.encode {
+vim.env.OPENCODE_DB = nil
+vim.fn.writefile({
+  vim.json.encode {
     tls_proxy = false,
     username = "opencode",
     password = direct_password,
-  } },
-  server_config
-)
+    database = "opencode-stable.db",
+  },
+}, server_config)
 assert(vim.uv.fs_chmod(server_config, 384))
 assert(lifecycle.load_server_config())
 local authenticated, authenticated_err = await(vim.g.opencode_opts.server.ensure)
 assert(authenticated, authenticated_err)
 state = assert(lifecycle.read_state())
+local database_records = vim.fn.readfile(database_log)
+assert(
+  vim.json.decode(database_records[#database_records]) == "opencode-stable.db",
+  "backend lost file database selection"
+)
 local unauthenticated_code = vim.fn.system {
   "curl",
   "--silent",

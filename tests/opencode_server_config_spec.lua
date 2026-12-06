@@ -32,7 +32,8 @@ vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
 vim.env.OPENCODE_PASSWORD = nil
-write_config({ port = occupied_port, username = "opencode", password = secret })
+vim.env.OPENCODE_DB = nil
+write_config { port = occupied_port, username = "opencode", password = secret, database = "opencode-stable.db" }
 
 vim.g.mkchad_opencode_test_api = true
 vim.g.mkchad_opencode_test_server_config = server_config
@@ -43,12 +44,14 @@ assert(vim.env.OPENCODE_PORT == tostring(occupied_port))
 assert(vim.env.OPENCODE_SERVER_USERNAME == "opencode")
 assert(vim.env.OPENCODE_SERVER_PASSWORD == secret)
 assert(vim.env.OPENCODE_PASSWORD == secret, "file password was not mapped to v2")
+assert(vim.env.OPENCODE_DB == "opencode-stable.db", "database beside password was not mapped")
 assert(vim.g.opencode_opts.server.protocol == "v2", "managed editor protocol was not explicit")
 assert(vim.g.opencode_opts.server.username == "opencode", "editor changed the v2 username")
 assert(vim.g.opencode_opts.server.password == secret, "editor did not use the configured v2 password")
 assert(vim.g.opencode_opts.server.start == false, "editor enabled an unmanaged terminal fallback")
 assert(lifecycle.server_setting_source("OPENCODE_PORT") == "config file")
 assert(lifecycle.server_setting_source("OPENCODE_SERVER_PASSWORD") == "config file")
+assert(lifecycle.server_setting_source "OPENCODE_DB" == "config file")
 assert(lifecycle.requested_transport() == "tls-proxy", "absent tls_proxy must preserve TLS")
 
 vim.env.OPENCODE_PORT = "45678"
@@ -63,6 +66,7 @@ vim.env.OPENCODE_PASSWORD = nil
 write_config({ port = occupied_port, tls_proxy = false })
 assert(lifecycle.load_server_config())
 assert(lifecycle.requested_transport() == "loopback-http", "false tls_proxy was not retained")
+assert(vim.env.OPENCODE_DB == nil, "removed database setting remained in the environment")
 write_config({ port = occupied_port, tls_proxy = true })
 assert(lifecycle.load_server_config())
 assert(lifecycle.requested_transport() == "tls-proxy", "true tls_proxy was not retained")
@@ -79,6 +83,30 @@ assert(not selected and conflict_err:find("Configured OpenCode port", 1, true), 
 assert(conflict_err:find("occupied", 1, true), conflict_err)
 assert(not conflict_err:find(secret, 1, true), "port failure exposed the configured password")
 assert(lifecycle.read_state() == nil, "occupied configured port changed lifecycle state")
+
+for _, database in ipairs { "opencode-stable.db", "/tmp/database with spaces.db", ":memory:" } do
+  write_config { database = database, password = secret }
+  assert(lifecycle.load_server_config())
+  assert(vim.env.OPENCODE_DB == database, "database was expanded or rewritten")
+  assert(vim.env.OPENCODE_PASSWORD == secret, "database selection changed password")
+end
+vim.env.OPENCODE_DB = "environment.db"
+write_config { database = "ignored.db" }
+assert(lifecycle.load_server_config())
+assert(vim.env.OPENCODE_DB == "environment.db", "file database overrode environment")
+assert(lifecycle.server_setting_source "OPENCODE_DB" == "environment")
+assert(lifecycle.load_server_config())
+assert(vim.env.OPENCODE_DB == "environment.db", "reload discarded an environment override")
+vim.env.OPENCODE_DB = ""
+assert(lifecycle.load_server_config())
+assert(vim.env.OPENCODE_DB == "ignored.db", "empty environment did not fall back to file")
+write_config { port = occupied_port }
+assert(lifecycle.load_server_config())
+assert(vim.env.OPENCODE_DB == nil, "removing file setting did not restore native default")
+for _, value in ipairs { '""', "false", "0", "null", "[]", "{}", '"bad\\npath"', vim.json.encode(string.rep("x", 4097)) } do
+  write_raw('{"database":' .. value .. ',"password":' .. vim.json.encode(secret) .. "}")
+  expect_config_error "database must be a non-empty control-free string"
+end
 
 vim.env.OPENCODE_PORT = "45678"
 vim.env.OPENCODE_SERVER_USERNAME = "opencode"
@@ -138,6 +166,7 @@ vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
 vim.env.OPENCODE_SERVER_PASSWORD = nil
 vim.env.OPENCODE_PASSWORD = nil
+vim.env.OPENCODE_DB = nil
 assert(lifecycle.load_server_config())
 assert(lifecycle.requested_transport() == "tls-proxy")
 listener:close()

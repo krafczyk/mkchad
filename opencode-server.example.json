@@ -2,5 +2,6 @@
   "port": 4096,
   "username": "opencode",
   "password": "replace-with-a-strong-existing-password",
+  "database": "opencode-stable.db",
   "tls_proxy": true
 }
