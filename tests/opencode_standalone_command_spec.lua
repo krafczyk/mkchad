@@ -16,6 +16,7 @@ local function assert_help(help)
     "       mkchad-opencode-server clear [--json]",
     "       mkchad-opencode-server kill [--json]",
     "       mkchad-opencode-server --help",
+    "Stop recovers lost broker-control transport through verified recorded-process pidfds; identity/protocol mismatches retain state and refuse.",
     "Session inspection/re-sync/context/directory/guarded reload use the paired editor/TUI controls; these lifecycle commands do not reload sessions.",
     "",
   }, "\n"), help.stderr .. help.stdout)

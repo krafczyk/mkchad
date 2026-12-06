@@ -3,6 +3,8 @@
 --- result, exits 0 for completed observations, 1 for lifecycle refusal, 2 for usage.
 --- Mutating commands delegate owned-process/state effects to lifecycle; status
 --- remains observational. Results expose the selected binary, never credentials.
+--- Stop includes bounded exact-process recovery when published broker control
+--- transport fails; identity/protocol refusals remain blocked with retained state.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local config_root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(source))))
 package.path = vim.fs.joinpath(config_root, "lua", "?.lua") .. ";" .. package.path
@@ -40,6 +42,7 @@ local function usage()
     "       mkchad-opencode-server clear [--json]",
     "       mkchad-opencode-server kill [--json]",
     "       mkchad-opencode-server --help",
+    "Stop recovers lost broker-control transport through verified recorded-process pidfds; identity/protocol mismatches retain state and refuse.",
     "Session inspection/re-sync/context/directory/guarded reload use the paired editor/TUI controls; these lifecycle commands do not reload sessions.",
   }, "\n")
 end

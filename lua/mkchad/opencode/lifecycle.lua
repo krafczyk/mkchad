@@ -5,6 +5,9 @@
 --- or uses native PID-only service stop. Refusals preserve unresolved authority.
 --- A later explicit stop can resume a completed incomplete broker attempt within
 --- the same generation and frozen process authority; no background retry occurs.
+--- Explicit stop also recovers lost broker-control transport for published
+--- schema-4 state through bounded exact-identity pidfd termination and normal
+--- terminal cleanup. Protocol/authority mismatches preserve unresolved state.
 --- Loading reads private settings and registers shutdown cleanup for this caller's
 --- bounded subprocesses; it does not launch a service or resume execution.
 local source = debug.getinfo(1, "S").source:gsub("^@", "")

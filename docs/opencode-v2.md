@@ -49,8 +49,12 @@ an already captured one.
 Terminal exit or local replacement invalidates that pairing and its matching
 editor subscription. Relaunch gets a fresh correlation and Session while
 reusing the shared backend. Closing a local terminal does not stop the backend.
-`:OpenCodeStop` remains the explicit shared-server stop operation. An external
-TUI is never selected merely because it shares a directory or is the only one.
+`:OpenCodeStop` remains the explicit shared-server stop operation. A
+broker-control transport failure on published state now falls back to bounded
+exact-process pidfd recovery within the same stop call. Both surviving role
+identities must validate before any fallback signal; mismatches preserve state.
+The standalone `mkchad-opencode-server stop` uses this same lifecycle operation.
+An external TUI is never selected merely because it shares a directory or is the only one.
 Without an owned pair, U16 reports `target-required`; an independently configured
 external integration must explicitly supply `server.editor = { launchID = ... }`,
 `{ targetID = ... }`, or a complete Target. Its own `ensure` must prepare that

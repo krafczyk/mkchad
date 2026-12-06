@@ -141,6 +141,30 @@ safe escalation or authorize a different incarnation. The terminal receipt is
 written only after relay quiescence, required backend death and matching control
 removal; a failed attempt does not release the receipt latch for a later attempt.
 Status observes without service creation or authority mutation.
+
+`mkchad-opencode-server stop` and `:OpenCodeStop` also handle a published schema-4
+generation whose broker-control transport closes without a complete response or
+times out. After the normal control attempt, stop verifies **both** surviving
+recorded process identities before signaling either, then uses the existing
+bounded pidfd TERM/KILL path for the backend and broker. It reconciles only the
+matching dead control socket and terminal metadata under the lifecycle fence.
+No separate trial recovery command is needed. Identity/helper failures preserve
+unresolved state and return a blocked result. Malformed, mismatched or unsupported
+protocol responses still refuse; startup/adoption cleanup and observational
+status do not use this explicit-stop recovery. Stop never opens or clears the
+session database.
+
+The focused regression is `tests/opencode_broker_startup_spec.lua CONFIG stop-recovery`
+under the isolated test environment above. It covers real broker response loss,
+preflight refusal for either role, helper refusal, unsupported/malformed replies,
+terminal cleanup, restart and a timed-out standalone `stop --json`.
+
+Broker-only restart/adoption still requires its broker-control exchange. If it
+refuses because that channel is unavailable, explicit `stop` followed by `start`
+can recover the published generation by restarting both roles instead. The
+broader startup fixture retains a separate dead-backend/provisional-adoption
+control refusal; the focused stop checks do not claim that entire fixture passes.
+
 Native terminal/background-job survival and interrupted-work replay are checked
 with actual processes, not mocked stop acknowledgments. Graceful foreground
 `serve` shutdown closed the ordinary PTY and

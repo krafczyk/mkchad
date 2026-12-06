@@ -5,8 +5,8 @@
 --- status is observational. Authenticated v2 info supplements, never substitutes
 --- for, process/listener/TLS identity. Credentials never enter launch argv/results.
 --- Stop authority covers recorded roles, not arbitrary PTY/tool descendants;
---- schema-4 shutdown remains broker-owned; a completed partial attempt preserves
---- authority for a subsequent explicit bounded stop of the same generation.
+--- schema-4 shutdown prefers broker control; explicit stop can recover transport
+--- loss using exact recorded process identities and the same bounded pidfd helper.
 --- Editor actions wait for the owned TUI's opaque U14 launch registration; local
 --- terminal closure invalidates pairing independently of shared backend lifetime.
 local uv = vim.uv
@@ -4273,9 +4273,8 @@ local function stop_pair(state, deadline_ns, callback)
   end)
 end
 
--- Schema-4 never sends a signal from Lua.  The broker's final receipt is only
--- useful when its recorded process and control inode also disappear under this
--- caller's fence.
+-- Normal schema-4 shutdown delegates signals to the broker. Its final receipt
+-- also requires recorded process death and control removal under this fence.
 function test_hooks.stop_schema4(state, deadline_ns, callback)
   local function root_and_absent()
     local root_identity, root_err = test_hooks.read_authority_root()
@@ -4348,6 +4347,74 @@ function test_hooks.stop_schema4(state, deadline_ns, callback)
       wait_terminal()
     end
   )
+end
+
+-- Only explicit stop of published state may recover a lost control transport.
+-- Startup/adoption cleanup must retain the broker's provisional-backend policy.
+function test_hooks.stop_published_schema4(state, deadline_ns, callback)
+  test_hooks.stop_schema4(state, deadline_ns, function(stopped, stop_err)
+    local transport_failure = {
+      ["broker control response is incomplete"] = true,
+      ["broker control exchange timed out"] = true,
+      ["broker control connection failed"] = true,
+      ["broker control read failed"] = true,
+      ["broker control write failed"] = true,
+      ["broker control half-close failed"] = true,
+    }
+    if stopped or not transport_failure[stop_err] then
+      callback(stopped, stop_err)
+      return
+    end
+    local function refuse(reason)
+      callback(false, stop_err .. "; exact-process recovery refused: " .. (reason or "unknown error"))
+    end
+    local current = read_state()
+    if not current or not vim.deep_equal(current, state) then
+      refuse "published generation changed"
+      return
+    end
+    local root_identity, root_err = test_hooks.read_authority_root()
+    if not root_identity then
+      refuse(root_err)
+      return
+    end
+    if uv.fs_lstat(state.broker.control_path) then
+      local socket = private_socket_identity(state.broker.control_path, root_identity)
+      if not socket or socket.dev ~= state.broker.control_dev or socket.ino ~= state.broker.control_ino then
+        refuse "broker control authority changed"
+        return
+      end
+    end
+    -- Validate both survivors before the first signal, then revalidate each
+    -- signal after pidfd-open. Listener loss is not process identity loss.
+    for _, role in ipairs { "backend", "proxy" } do
+      if pid_is_live(state[role].pid) then
+        local owned, ownership = process_identity_is_owned(state[role], state.boot_id)
+        if not owned then
+          refuse(role .. " identity is unverifiable: " .. ownership)
+          return
+        end
+      end
+    end
+    terminate_process(state.backend, state.boot_id, deadline_ns, function(backend_stopped, backend_err)
+      if not backend_stopped then
+        refuse(backend_err)
+        return
+      end
+      terminate_process(state.proxy, state.boot_id, deadline_ns, function(proxy_stopped, proxy_err)
+        if not proxy_stopped then
+          refuse(proxy_err)
+          return
+        end
+        local reclaimed, reclaim_err = test_hooks.reclaim_dead_schema4_control_while_locked(state)
+        if not reclaimed then
+          refuse(reclaim_err)
+          return
+        end
+        callback(true)
+      end)
+    end)
+  end)
 end
 
 function test_hooks.remove_schema4_metadata_while_locked(state)
@@ -6086,7 +6153,7 @@ local function stop_shared_server()
       return
     end
     if state.schema == 4 then
-      test_hooks.stop_schema4(state, uv.hrtime() + stop_timeout_ms * 1000000, function(stopped, stop_err)
+      test_hooks.stop_published_schema4(state, uv.hrtime() + stop_timeout_ms * 1000000, function(stopped, stop_err)
         if not stopped then
           release_lock()
           notify("Refusing to stop schema-4 OpenCode broker: " .. (stop_err or "unknown error"), vim.log.levels.ERROR)
@@ -6892,7 +6959,9 @@ end
 --- close this caller's local TUI. Unresolved authority is preserved; no native
 --- PID-only stop, recursive descendant signaling or execution replay is performed.
 --- A completed incomplete broker attempt can resume on a later explicit call;
---- the broker serializes attempts and retains the original adoption policy.
+--- lost broker-control transport on published schema-4 state permits bounded
+--- pidfd recovery after both surviving recorded identities are validated. Bad
+--- protocol/authority responses still refuse; pending adoption remains broker-owned.
 local function stop_server(callback)
   if lifecycle_reporter then
     callback(false, "another lifecycle result is pending")

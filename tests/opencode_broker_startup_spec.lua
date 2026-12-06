@@ -99,6 +99,139 @@ assert(vim.uv.fs_chmod(fake_target, 493))
 assert(vim.uv.fs_symlink(fake_target, fake))
 vim.env.PATH = paths.root .. ":" .. vim.env.PATH
 
+local function check_stop_recovery()
+  -- A fixture-only frozen helper replacement makes the real broker close
+  -- control exchanges without replying, while both process identities stay exact.
+  local helper = vim.fs.joinpath(paths.root, "recovery-pidfd.py")
+  local helper_lines = vim.fn.readfile(paths.pidfd_helper)
+  local function replace_helper(lines)
+    local temporary = helper .. ".new"
+    vim.fn.writefile(lines, temporary)
+    assert(vim.uv.fs_chmod(temporary, 448))
+    assert(vim.uv.fs_rename(temporary, helper))
+  end
+  replace_helper(helper_lines)
+  vim.g.mkchad_opencode_test_pidfd_helper = helper
+  local started, start_err, state = await(lifecycle.ensure_server)
+  assert(started, start_err)
+  replace_helper(helper_lines)
+  local receipt, receipt_err = await(function(done)
+    lifecycle.broker_exchange(
+      state.broker.control_path,
+      "status",
+      state.generation,
+      assert(lifecycle.ensure_state_dir()).root_identity,
+      { dev = state.broker.control_dev, ino = state.broker.control_ino },
+      done
+    )
+  end)
+  assert(not receipt and receipt_err == "broker control response is incomplete", receipt_err)
+
+  local saved_control = paths.control .. ".saved"
+  assert(vim.uv.fs_rename(paths.control, saved_control))
+  local listener = assert(vim.uv.new_pipe(false))
+  assert(listener:bind(paths.control) == 0)
+  assert(vim.uv.fs_chmod(paths.control, 384))
+  local reply_body
+  assert(listener:listen(1, function(err)
+    assert(not err, err)
+    local client = assert(vim.uv.new_pipe(false))
+    listener:accept(client)
+    client:read_start(function(read_err, chunk)
+      assert(not read_err, read_err)
+      if chunk then
+        return
+      end
+      local size = #reply_body
+      local frame = string.char(0, 0, math.floor(size / 256), size % 256) .. reply_body
+      client:write(frame, function()
+        client:shutdown(function()
+          client:close()
+        end)
+      end)
+    end)
+  end))
+  local control_state = vim.deepcopy(state)
+  control_state.broker.control_dev = tostring(assert(vim.uv.fs_lstat(paths.control)).dev)
+  control_state.broker.control_ino = assert(lifecycle.exact_lstat_inode(paths.control))
+  assert(await(lifecycle.acquire_lock))
+  assert(lifecycle.write_state(control_state))
+  lifecycle.release_lock()
+  local before_protocol = table.concat(vim.fn.readfile(paths.state), "\n")
+  for _, body in ipairs { '{"protocol":2}', "malformed-json" } do
+    reply_body = body
+    local refused, refusal = await(lifecycle.stop_server)
+    assert(not refused and not refusal:find("exact-process recovery", 1, true), refusal)
+    assert(not dead(state.backend.pid) and not dead(state.proxy.pid), "protocol refusal signaled a role")
+    assert(table.concat(vim.fn.readfile(paths.state), "\n") == before_protocol, "protocol refusal changed state")
+  end
+  local listener_closed = false
+  listener:close(function()
+    listener_closed = true
+  end)
+  assert(
+    vim.wait(1000, function()
+      return listener_closed
+    end, 10),
+    "protocol fixture listener did not close"
+  )
+  assert(not vim.uv.fs_lstat(paths.control), "protocol fixture retained its socket")
+  assert(vim.uv.fs_rename(saved_control, paths.control))
+
+  for _, role in ipairs { "backend", "proxy" } do
+    local mismatched = vim.deepcopy(state)
+    mismatched[role].start_time = mismatched[role].start_time .. "0"
+    assert(await(lifecycle.acquire_lock))
+    assert(lifecycle.write_state(mismatched))
+    lifecycle.release_lock()
+    local before = table.concat(vim.fn.readfile(paths.state), "\n")
+    local refused, refusal = await(lifecycle.stop_server)
+    assert(not refused and refusal:find("identity", 1, true), refusal)
+    assert(not dead(state.backend.pid) and not dead(state.proxy.pid), "recovery signaled before validating both roles")
+    assert(table.concat(vim.fn.readfile(paths.state), "\n") == before, "identity refusal changed state")
+  end
+  assert(await(lifecycle.acquire_lock))
+  assert(lifecycle.write_state(state))
+  lifecycle.release_lock()
+  local before = table.concat(vim.fn.readfile(paths.state), "\n")
+  replace_helper { "import sys", "sys.stderr.write('recovery helper refusal')", "raise SystemExit(7)" }
+  local helper_refused, helper_refusal = await(lifecycle.stop_server)
+  assert(not helper_refused and helper_refusal:find("recovery helper refusal", 1, true), helper_refusal)
+  assert(not dead(state.backend.pid) and not dead(state.proxy.pid), "refused helper stopped a role")
+  assert(table.concat(vim.fn.readfile(paths.state), "\n") == before, "helper refusal changed state")
+  replace_helper(helper_lines)
+  local stopped, stop_err = await(lifecycle.stop_server)
+  assert(stopped, stop_err)
+  assert(dead(state.backend.pid) and dead(state.proxy.pid), "control-loss recovery left a role alive")
+  assert(not lifecycle.read_state() and not vim.uv.fs_lstat(paths.control), "control-loss recovery retained authority")
+  assert(not vim.uv.fs_lstat(paths.control_quarantine), "control-loss recovery retained stale quarantine")
+
+  vim.g.mkchad_opencode_test_pidfd_helper = nil
+  local restarted, restart_err, next_state = await(lifecycle.ensure_server)
+  assert(restarted, restart_err)
+  assert(next_state.generation ~= state.generation, "restart reused a recovered generation")
+  assert(vim.uv.kill(next_state.proxy.pid, "sigstop"))
+  local root = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(config)))
+  local command = vim.fs.joinpath(root, "lua", "mkchad", "opencode", "command.lua")
+  local result = await(function(done)
+    vim.system({ vim.fn.exepath "nvim", "--headless", "-u", "NONE", "-l", command, "--", "stop", "--json" }, done)
+  end)
+  assert(result.code == 0, result.stdout .. result.stderr)
+  local reply = vim.json.decode(result.stdout)
+  assert(reply.ok and reply.command == "stop" and reply.status == "inactive", "standalone stop did not recover")
+  assert(dead(next_state.backend.pid) and dead(next_state.proxy.pid), "control-timeout recovery left a role alive")
+  assert(
+    not lifecycle.read_state() and not vim.uv.fs_lstat(paths.control),
+    "control-timeout recovery retained authority"
+  )
+end
+
+if arg[2] == "stop-recovery" then
+  check_stop_recovery()
+  vim.cmd "qa!"
+  return
+end
+
 -- A broker that fails activation must stop through its exact control authority,
 -- remove only matching provisional metadata, and retry with new candidate ports.
 local retry_marker = vim.fs.joinpath(paths.root, "broker-activation-failed-once")
@@ -558,4 +691,6 @@ assert(
 )
 assert(stop_ok, stop_err)
 assert(dead(stopping_state.backend.pid) and dead(stopping_state.proxy.pid), "broker stop retained a recorded role")
+
+check_stop_recovery()
 vim.cmd "qa!"
