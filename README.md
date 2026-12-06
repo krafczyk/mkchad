@@ -355,7 +355,12 @@ host-native server.
 OpenCode starts lazily: ordinary MkChad startup and `:OpenCodeInfo` do not
 create a server. The first OpenCode action starts one detached loopback-only
 server and attaches a local TUI for the current Neovim directory. The default
-is the hardened TLS profile:
+is the hardened TLS profile. `<leader>ot` shows a new TUI on first use, then
+hides or reveals the same running TUI without creating another session.
+`:OpenCodeStart` always shows it. Changing the directory or managed server
+generation replaces the local TUI; an exited TUI is recreated on next use.
+
+The default connection is:
 
 ```text
 clients -> HTTPS 127.0.0.1:<public port> -> Java TLS proxy -> HTTP OpenCode backend on an internal port

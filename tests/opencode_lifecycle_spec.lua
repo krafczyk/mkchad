@@ -85,7 +85,7 @@ package.loaded["snacks.terminal"] = {
     tui_job = vim.fn.jobstart { "python3", "-c", "import time; time.sleep(60)" }
     return {
       job = tui_job,
-      valid = function()
+      buf_valid = function()
         return true
       end,
       close = function(self)

@@ -47,7 +47,7 @@ if mode == "worker" then
       local job = vim.fn.jobstart { "python3", "-c", "import time; time.sleep(5)" }
       return {
         job = job,
-        valid = function()
+        buf_valid = function()
           return true
         end,
         close = function(self)

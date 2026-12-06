@@ -60,8 +60,8 @@ package.loaded["snacks.terminal"] = {
     return {
       buf = buffer,
       job = job,
-      valid = function()
-        return true
+      buf_valid = function()
+        return vim.api.nvim_buf_is_valid(buffer)
       end,
       close = function()
         vim.fn.jobstop(job)

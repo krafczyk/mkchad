@@ -45,10 +45,11 @@ vim.env.MKCHAD_COMMAND_LOG = log
 dofile(config)
 local Server = require "opencode.server"
 local original_curl = Server.curl
-local resolutions = 0
+local resolutions, sessions = 0, 0
 local resolution_error
 Server.curl = function(_, path, _, body, success)
   if path == "/api/session" then
+    sessions = sessions + 1
     success {
       data = { id = "created-session", projectID = "fixture-project", location = { directory = vim.fn.getcwd() } },
     }
@@ -222,33 +223,74 @@ assert(info:find("Server version: 2.0.26-mkchad.1", 1, true), "OpenCodeInfo omit
 assert(info:find("mkchad.session-controls.u22", 1, true), "OpenCodeInfo omitted the separate control contract")
 local attached, closed = 0, false
 local attachments = {}
+local visibility_actions = 0
 package.loaded["snacks.terminal"] = {
   get = function(command, options)
     attached = attached + 1
     attachments[attached] = { command = command, env = options.env }
     local job = vim.fn.jobstart { "python3", "-c", "import time; time.sleep(60)" }
-    return {
+    local buffer = vim.api.nvim_create_buf(false, true)
+    local term = {
+      buf = buffer,
       job = job,
-      valid = function()
-        return true
+      visible = true,
+      buf_valid = function()
+        return vim.api.nvim_buf_is_valid(buffer)
       end,
-      show = function() end,
+      valid = function(self)
+        return self.visible and self:buf_valid()
+      end,
+      show = function(self)
+        visibility_actions = visibility_actions + 1
+        self.visible = true
+      end,
+      toggle = function(self)
+        visibility_actions = visibility_actions + 1
+        self.visible = not self.visible
+      end,
       close = function()
         closed = true
         vim.fn.jobstop(job)
+        vim.api.nvim_buf_delete(buffer, { force = true })
       end,
-    },
-      true
+    }
+    attachments[attached].term = term
+    return term, true
   end,
 }
+local function display(command)
+  local before = visibility_actions
+  vim.cmd(command)
+  assert(
+    vim.wait(2000, function()
+      return visibility_actions > before
+    end, 10),
+    "TUI visibility action timed out"
+  )
+end
 vim.env.MKCHAD_COMMAND_MODE = "valid"
-vim.cmd "OpenCodeStart"
+display "Opencode toggle"
 assert(
   vim.wait(2000, function()
     return attached == 1
   end, 10),
   "editor did not attach to the externally returned generation"
 )
+assert(attachments[1].term:valid(), "first toggle hid the newly created TUI")
+local first_job = attachments[1].term.job
+local first_sessions = sessions
+display "Opencode toggle"
+assert(not attachments[1].term:valid(), "toggle did not hide the existing TUI")
+assert(api.tui_valid(), "hidden live TUI was treated as dead")
+display "Opencode toggle"
+assert(attachments[1].term:valid() and attached == 1, "toggle replaced instead of revealing the hidden TUI")
+display "OpenCodeStart"
+assert(attachments[1].term:valid() and attached == 1, "explicit start hid or replaced the visible TUI")
+display "Opencode toggle"
+display "OpenCodeStart"
+assert(attachments[1].term:valid() and attached == 1, "explicit start replaced the hidden TUI")
+assert(sessions == first_sessions, "visibility changes created another Session")
+assert(vim.fn.jobwait({ first_job }, 0)[1] == -1, "visibility changes stopped the original TUI job")
 assert(
   vim.deep_equal(
     vim.list_slice(attachments[1].command, 1, 4),
@@ -270,7 +312,7 @@ assert(
 assert(not table.concat(attachments[1].command, " "):find("synthetic", 1, true), "TUI argv disclosed credentials")
 local first_cwd = vim.fn.getcwd()
 vim.cmd("lcd " .. vim.fn.fnameescape(root))
-vim.cmd "OpenCodeStart"
+display "Opencode toggle"
 assert(vim.wait(2000, function()
   return attached == 2
 end, 10))
@@ -283,6 +325,8 @@ assert(
     and attachments[2].command[6] ~= attachments[1].command[6],
   "second attachment changed endpoint or selected implicit daemon mode"
 )
+assert(attachments[2].term:valid(), "directory replacement toggle hid the new TUI")
+assert(not attachments[1].term:buf_valid(), "directory replacement retained the old TUI buffer")
 vim.cmd("lcd " .. vim.fn.fnameescape(first_cwd))
 vim.fn.writefile({ "#!/bin/sh", "printf '1.18.35-mkchad.2\\n'" }, selected_binary)
 local mixed_ok, mixed_err = await(function(done)
@@ -344,5 +388,27 @@ resolution_error = "refused"
 local pairing_ok, pairing_err = await(vim.g.opencode_opts.server.ensure)
 assert(not pairing_ok and pairing_err:find("target-required", 1, true), "editor ensure ignored refused pairing")
 api.close_local_tui()
+resolution_error = nil
+display "Opencode toggle"
+local hidden = attachments[8].term
+display "Opencode toggle"
+assert(not hidden:valid() and api.tui_valid(), "hidden TUI lost liveness before generation replacement")
+vim.env.MKCHAD_COMMAND_MODE = "valid2"
+display "Opencode toggle"
+assert(attached == 9 and attachments[9].term:valid(), "generation replacement toggle hid the new TUI")
+assert(not hidden:buf_valid(), "generation replacement did not close the hidden old TUI")
+assert(vim.fn.jobwait({ hidden.job }, 1000)[1] ~= -1, "generation replacement leaked the hidden TUI job")
+local exited = attachments[9].term
+vim.fn.jobstop(exited.job)
+assert(vim.fn.jobwait({ exited.job }, 1000)[1] ~= -1, "fixture job did not exit")
+assert(not api.tui_valid(), "exited TUI was still considered live")
+display "Opencode toggle"
+assert(attached == 10 and attachments[10].term:valid(), "exited TUI replacement was hidden or not launched")
+display "Opencode toggle"
+local last = attachments[10].term
+assert(not last:valid() and api.tui_valid(), "last toggle did not hide a live TUI")
+api.close_local_tui()
+assert(not last:buf_valid(), "local close did not dispose of the hidden TUI buffer")
+assert(vim.fn.jobwait({ last.job }, 1000)[1] ~= -1, "local close leaked the hidden TUI job")
 Server.curl = original_curl
 print "opencode command adapter tests passed"

@@ -46,7 +46,7 @@ package.loaded["snacks.terminal"] = {
     job = vim.fn.jobstart { "python3", "-B", "-c", "import threading; threading.Event().wait(30)" }
     return {
       job = job,
-      valid = function()
+      buf_valid = function()
         return true
       end,
       close = function()

@@ -3736,7 +3736,7 @@ local function finish_ensure(ok, err, state)
 end
 
 local function tui_valid()
-  if not local_tui or not local_tui.term or not local_tui.term:valid() then
+  if not local_tui or not local_tui.term or not local_tui.term:buf_valid() then
     return false
   end
   local job = local_tui.job
@@ -5731,10 +5731,11 @@ local function show_local_tui(toggle)
       notify(err, vim.log.levels.ERROR)
       return
     end
+    local previous = local_tui
     ensure_local_tui(state, function(tui_ok, tui_err)
       if not tui_ok then
         notify(tui_err, vim.log.levels.ERROR)
-      elseif toggle then
+      elseif toggle and local_tui == previous then
         local_tui.term:toggle()
       else
         local_tui.term:show()

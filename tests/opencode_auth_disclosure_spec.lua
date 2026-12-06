@@ -98,7 +98,7 @@ package.loaded["snacks.terminal"] = {
     terminal_job = vim.fn.jobstart { "python3", "-c", "import time; time.sleep(60)" }
     return {
       job = terminal_job,
-      valid = function()
+      buf_valid = function()
         return true
       end,
       close = function(self)
