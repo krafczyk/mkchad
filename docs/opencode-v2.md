@@ -62,8 +62,14 @@ explicit endpoint/target rather than invoke MkChad's automatic local launcher.
 
 ## Component admission and compatibility
 
-Version equality is necessary for managed binary admission, but does not attest
-build provenance or editor/CE compatibility. The editor requires callable
+The qualification baseline is `2.0.26-mkchad.1`; later same-upstream
+`2.0.26-mkchad.N` revisions warn rather than fail admission. Earlier revisions,
+stock builds and different upstream versions remain refused. The authenticated
+server must exactly match its recorded CLI version, and the selected TUI must
+match that server. Warnings do not authorize replacing a running generation or
+attest build provenance or editor/CE compatibility. Standalone warnings use stderr
+without changing JSON stdout; new editor TUI attachments notify in Neovim.
+The editor requires callable
 U15/U16 target/action/form/recovery APIs before creating a Session or terminal;
 an old plugin fails with an actionable `U15/U16` candidate-selection diagnostic.
 The authenticated U14 resolve supplies the actual target evidence before an
@@ -72,6 +78,18 @@ capabilities and refuses unsupported combinations with `CE_V2_UNSUPPORTED_HOST`
 or the affected operation's explicit refusal. Neither a CE package version nor
 an inventory `tested-with` declaration replaces these gates. See CE's owning
 [v2 contract](../../compound-engineering/docs/integrations/opencode-v2.md).
+
+Revision-admission regressions exercise `.1` without a warning and `.3` with a
+warning through real isolated standalone starts (human and JSON), authenticated
+info, generation reuse and explicit stop. Pure readiness and editor tests reject
+different admitted CLI/server revisions, malformed versions and other upstream
+versions; native PID/capability checks remain in place. Eight focused Lua
+commands passed, including direct and TLS lifecycle, pairing, command adapter,
+contracts and executable identity. These deterministic fixture results do not
+qualify an installed image or change a live service. An initial TLS fixture hit
+the Unix-socket path limit; its shorter-root rerun passed. Command receipts are
+under `/tmp/mkchad-v1/opencode-v2-port/release-admission/runs/`, with the passing
+TLS receipt at `/tmp/mkchad-v1/admission/runs/tls/`.
 
 The historical candidate selections below retain their original evidence
 identities. The source branch now pins the ported editor
@@ -257,8 +275,9 @@ that **required consumer contract**. It is not an advertised `/api/info` flag,
 an installed-provenance attestation or a new authorization principal. Info reports
 the requirement independently of numeric version, not as a verified installed
 capability. The selected managed binary baseline is now `2.0.26-mkchad.1`, matching
-the measured U22 candidate. Old `.0`, stock numeric v2 and mixed v1 binaries fail
-managed version admission; matching versions still need actual control/target
+the measured U22 candidate. Later revisions of that same upstream version are
+allowed with a baseline warning. Old `.0`, stock numeric v2, different upstream
+versions and mixed v1 binaries fail admission; admitted versions still need actual control/target
 capability. The source branch now selects the ported editor above; final
 container/deployment and inventory qualification remains a separate boundary.
 

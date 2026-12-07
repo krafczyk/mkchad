@@ -1,5 +1,6 @@
 local config = assert(arg[1], "pass the MkChad OpenCode config path")
 local server_config = assert(arg[2], "pass an isolated server config path")
+local version = arg[4] or "2.0.26-mkchad.1"
 
 vim.env.OPENCODE_PORT = nil
 vim.env.OPENCODE_SERVER_USERNAME = nil
@@ -52,7 +53,8 @@ vim.fn.writefile({ "ready" }, info_mode)
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, socket, sys, threading",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
+  "version = " .. vim.json.encode(version),
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v' + version); raise SystemExit(0)",
   "with open(" .. vim.json.encode(spawn_log) .. ", 'a') as out: out.write(str(os.getpid()) + '\\n')",
   "with open("
     .. vim.json.encode(database_log)
@@ -74,7 +76,7 @@ vim.fn.writefile({
   "      if expected and expected not in raw.split(b'\\r\\n\\r\\n', 1)[0]:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
   "      with open(" .. vim.json.encode(info_mode) .. ") as source: info_mode = source.read().strip()",
-  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.1', pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
+  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.10' if info_mode == 'wrong-revision' else version, pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
   "      status = b'500 Failed' if info_mode == 'failed' else b'503 Unavailable' if info_mode == 'not-ready' else b'200 OK'",
   "      client.sendall(b'HTTP/1.1 ' + status + b'\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
@@ -133,7 +135,28 @@ assert(vim.v.shell_error == 0 and response == "401", "direct v2 info accepted an
 
 local admitted_bytes = table.concat(vim.fn.readfile(lifecycle.paths().state), "\n")
 local admitted_spawns = #vim.fn.readfile(spawn_log)
-for _, mode in ipairs { "v1", "no-pty", "wrong-pid", "failed", "not-ready" } do
+local command = vim.fs.joinpath(vim.fs.dirname(vim.fs.dirname(config)), "mkchad", "opencode", "command.lua")
+for _, json_mode in ipairs { true, false } do
+  local argv = { vim.v.progpath, "--headless", "-u", "NONE", "-l", command, "--", "start" }
+  if json_mode then
+    table.insert(argv, "--json")
+  end
+  local result = vim.system(argv, { text = true }):wait(15000)
+  assert(result.code == 0, result.stderr .. result.stdout)
+  if json_mode then
+    assert(result.stdout:match "^%b{}\n$", "warning polluted machine output")
+    local decoded = vim.json.decode(result.stdout)
+    assert(decoded.ok and decoded.state.server_version == version and decoded.state.generation == state.generation)
+  else
+    assert(result.stdout == "start: healthy\n", result.stdout)
+  end
+  assert(
+    (result.stderr:find("warning:", 1, true) ~= nil) == (version ~= "2.0.26-mkchad.1"),
+    "wrong baseline/revision warning behavior: " .. result.stderr
+  )
+end
+assert(#vim.fn.readfile(spawn_log) == admitted_spawns, "standalone start replaced a healthy revision")
+for _, mode in ipairs { "v1", "wrong-revision", "no-pty", "wrong-pid", "failed", "not-ready" } do
   vim.fn.writefile({ mode }, info_mode)
   local admitted, refusal = await(vim.g.opencode_opts.server.ensure, 5000)
   assert(not admitted and refusal, mode .. " info was admitted")

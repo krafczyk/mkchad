@@ -3975,10 +3975,9 @@ local function ensure_local_tui(state, callback)
     return
   end
   local executable = state.backend and state.backend.executable or state.executable
-  if
-    not absolute_path(executable)
-    or not test_hooks.protocol.version(state.backend and state.backend.server_version or state.server_version)
-  then
+  local server_version =
+    test_hooks.protocol.version(state.backend and state.backend.server_version or state.server_version)
+  if not absolute_path(executable) or not server_version then
     callback(
       false,
       "Managed TUI requires a selected pinned v2 binary and authenticated endpoint; retry with qualified lifecycle assets"
@@ -4084,10 +4083,20 @@ local function ensure_local_tui(state, callback)
       :catch(fail)
   end
   run_subprocess({ executable, "--version" }, { timeout_ms = subprocess_timeout_ms }, function(result, err)
-    local admitted, version_err = test_hooks.protocol.version(result and result.stdout)
+    local admitted, version_err, warning = test_hooks.protocol.version(result and result.stdout)
     if err or not admitted then
       callback(false, version_err or "Unable to verify the selected TUI binary; managed attachment was refused")
       return
+    end
+    if admitted ~= server_version then
+      callback(
+        false,
+        "Selected TUI binary version differs from the authenticated server; explicitly stop and start the updated backend"
+      )
+      return
+    end
+    if warning then
+      vim.notify(warning, vim.log.levels.WARN)
     end
     start_selected_tui()
   end)

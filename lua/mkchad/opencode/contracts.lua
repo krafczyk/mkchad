@@ -8,6 +8,7 @@ local M = {
   opencode_nvim_revision = "52d848181a8b1fd9f57500666651b26184250dfc",
   managed_protocol = {
     family = "v2",
+    -- Qualification baseline; later same-upstream MkChad revisions warn instead of refusing.
     version = "2.0.26-mkchad.1",
     username = "opencode",
     info_path = "/api/info",

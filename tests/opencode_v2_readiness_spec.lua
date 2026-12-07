@@ -6,7 +6,24 @@ package.path = vim.fs.joinpath(checkout, "lua", "?.lua") .. ";" .. package.path
 local protocol = require "mkchad.opencode.protocol"
 local version = "2.0.26-mkchad.1"
 assert(protocol.version("opencode v" .. version .. "\n") == version)
-for _, value in ipairs { "1.18.35-mkchad.2", "2.0.26-mkchad.0", "opencode v2.0.26", "opencode v" .. version .. "\nextra" } do
+local _, baseline_error, baseline_warning = protocol.version(version)
+assert(not baseline_error and not baseline_warning, "baseline emitted a revision warning")
+for _, revision in ipairs { "2", "3", "10" } do
+  local newer = "2.0.26-mkchad." .. revision
+  local admitted, err, warning = protocol.version("opencode v" .. newer .. "\r\n")
+  assert(admitted == newer and not err, "same-upstream MkChad revision was refused")
+  assert(warning and warning:find(newer, 1, true) and warning:find(version, 1, true), "revision warning missing")
+end
+for _, value in ipairs {
+  "1.18.35-mkchad.2",
+  "2.0.26-mkchad.0",
+  "2.0.26-mkchad.03",
+  "2.0.27-mkchad.1",
+  "2.4.5-mkchad.1",
+  "2.0.26-mkchad.3-dev",
+  "opencode v2.0.26",
+  "opencode v" .. version .. "\nextra",
+} do
   local admitted, err = protocol.version(value)
   assert(not admitted and err:find("pinned", 1, true), "incompatible binary was admitted")
 end
@@ -21,6 +38,10 @@ local function interpret(status, body, failure)
   return protocol.readiness(status, vim.json.encode(body), { pid = 42, version = "opencode v" .. version }, failure)
 end
 assert(interpret(200, info))
+local revised = vim.deepcopy(info)
+revised.version = "2.0.26-mkchad.3"
+assert(protocol.readiness(200, vim.json.encode(revised), { pid = 42, version = "opencode v" .. revised.version }))
+assert(not interpret(200, revised), "different admitted CLI/server revisions were treated as identical")
 for _, case in ipairs {
   { 401, {}, "unauthorized" },
   { 500, info, "failed" },

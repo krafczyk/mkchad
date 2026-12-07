@@ -9,7 +9,7 @@
 The [v2 integration guide](docs/opencode-v2.md) documents U17's managed launch
 pairing and installed Checkpoint A evidence, plus U24's direct-control consumer
 and representative installed TLS evidence. Branch `mkchad-v1-2` now selects the
-ported editor revision `52d84818...` and managed release `2.0.26-mkchad.1` for
+ported editor revision `52d84818...` and managed baseline `2.0.26-mkchad.1` for
 the operator's next test. Pair it with Schumann's `schumann-mkchad-v1-2` source
 configuration, including native CE, reload and usage plugins. See the guide's
 [source-branch test procedure](docs/opencode-v2.md#source-branches-for-the-next-container-test).
@@ -17,8 +17,17 @@ Final image/deployment qualification remains separate from these source selectio
 
 ### Pinned v2 launch adapter (U4)
 
-Managed launch now admits only `2.0.26-mkchad.1`, using an explicit selected
-binary with `serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
+Managed launch uses `2.0.26-mkchad.1` as its qualification baseline. Later
+`2.0.26-mkchad.N` revisions, including `.2` and `.3`, are admitted with a warning,
+not refused merely because their MkChad revision changed. Earlier revisions,
+stock OpenCode and different upstream versions remain refused. This admission
+policy does not qualify an untested build or infer plugin capabilities.
+Standalone healthy results put revision warnings on stderr, including with
+`--json`; stdout and exit codes retain their existing contract. New editor TUI
+attachments show the warning through Neovim notifications.
+
+Launch uses an explicit selected binary with
+`serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
 uses that same canonical binary as `opencode <caller directory> --server <url>`;
 the U17 managed editor adds its fresh `--editor-launch` and exact initial
 `--session` as described in the pilot guide.
@@ -27,8 +36,12 @@ server. The container profile and lifecycle process/listener/TLS ownership
 checks remain authoritative. Raw native service commands are a separate mode.
 Version admission alone is not build-source attestation.
 
-Readiness is an authenticated `GET /api/info`, requiring the pinned version,
+Readiness is an authenticated `GET /api/info`, requiring the admitted version
+to exactly match the recorded backend's CLI version,
 recorded backend PID, paths/URLs, and `capabilities.persistentPty = true`.
+The selected TUI binary must also exactly match that authenticated server version.
+Updating the package does not replace a live generation: explicitly stop the old
+managed server and start again before attaching the updated TUI.
 The v1 `healthy:true` response is not readiness evidence. Incompatible info or
 binary families refuse with an actionable diagnostic and do not trigger
 replacement of a recorded live generation. HTTP 401/403, 500 initialization

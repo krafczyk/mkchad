@@ -4,19 +4,31 @@
 local contract = require("mkchad.opencode.contracts").managed_protocol
 local M = {}
 
---- Admit the pinned version from complete CLI output or an info version field.
+--- Admit the baseline or a later MkChad revision of the same upstream version.
 --- @param value string CLI `opencode v<version>` (optional final newline) or version.
---- @return string|nil version Canonical version, or nil on malformed/mixed families.
+--- @return string|nil version Canonical version, or nil on malformed/incompatible versions.
 --- @return string|nil error Actionable refusal; never includes supplied output.
+--- @return string|nil warning Non-baseline revision notice; admission is not build qualification.
 function M.version(value)
   if type(value) == "string" then
     value = value:gsub("\r?\n$", ""):gsub("^opencode v", "")
     if value == contract.version then
       return value
     end
+    local upstream, revision = value:match "^(%d+%.%d+%.%d+)%-mkchad%.([1-9]%d*)$"
+    local baseline, minimum = contract.version:match "^(%d+%.%d+%.%d+)%-mkchad%.(%d+)$"
+    if #value <= 128 and upstream == baseline and revision and tonumber(revision) >= tonumber(minimum) then
+      return value,
+        nil,
+        "Managed OpenCode "
+          .. value
+          .. " differs from qualified baseline "
+          .. contract.version
+          .. "; continuing with a same-upstream MkChad revision, not claiming build qualification"
+    end
   end
   return nil,
-    "Managed OpenCode requires pinned v2 "
+    "Managed OpenCode requires pinned v2 upstream and minimum MkChad revision "
       .. contract.version
       .. "; select the qualified binary and explicitly stop incompatible generations before retrying"
 end
@@ -71,7 +83,8 @@ end
 --- @param body string Bounded JSON response body, supplied by transport owner.
 --- @param expected table Recorded backend pid and local CLI version (pid, version).
 --- @param failure string|nil `timeout` or `unavailable` from bounded transport.
---- @return table|nil info Only a 200 pinned/version/PID/capability-compatible response.
+--- @return table|nil info Only a 200 admitted response matching the selected CLI version,
+--- recorded PID and required capabilities; a revision warning does not relax identity.
 --- @return table detail Stable kind/message; a 503 without an explicit phase code
 --- remains not-ready. Transport failure never proves a lifecycle phase.
 function M.readiness(status, body, expected, failure)
@@ -107,9 +120,10 @@ function M.readiness(status, body, expected, failure)
   if not parsed or type(info) ~= "table" then
     return refuse("invalid-json", "Managed endpoint returned malformed info JSON")
   end
+  local version = M.version(info.version)
   if
-    not M.version(info.version)
-    or not M.version(expected.version)
+    not version
+    or version ~= M.version(expected.version)
     or info.pid ~= expected.pid
     or type(info.pid) ~= "number"
     or info.pid < 1

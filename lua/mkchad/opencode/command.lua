@@ -1,6 +1,7 @@
 --- Standalone lifecycle entrypoint executed with `nvim -u NONE`, without plugins.
 --- Accepts start/status/stop/restart-broker/clear/kill plus --json. Emits one bounded
 --- result, exits 0 for completed observations, 1 for lifecycle refusal, 2 for usage.
+--- Admitted non-baseline MkChad revisions warn on stderr without changing JSON stdout.
 --- Mutating commands delegate owned-process/state effects to lifecycle; status
 --- remains observational. Results expose the selected binary, never credentials.
 --- Stop includes bounded exact-process recovery when published broker control
@@ -189,6 +190,12 @@ local function finish(exit_code, ok, status, state, message, diagnostic_code, in
     return
   end
   completed = true
+  if ok and state then
+    local _, _, warning = require("mkchad.opencode.protocol").version(state.server_version)
+    if warning then
+      io.stderr:write("mkchad-opencode-server: warning: " .. warning .. "\n")
+    end
+  end
   if json_mode then
     local result = { schema = 1, ok = ok, command = command, status = status }
     if ok then

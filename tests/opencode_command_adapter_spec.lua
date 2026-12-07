@@ -334,6 +334,15 @@ local mixed_ok, mixed_err = await(function(done)
 end)
 assert(not mixed_ok and mixed_err:find("pinned v2", 1, true), "replaced selected TUI binary was not refused")
 assert(attached == 2, "incompatible binary launched a replacement TUI")
+vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.3\\n'" }, selected_binary)
+local mismatched_ok, mismatched_err = await(function(done)
+  api.ensure_local_tui(state, done)
+end)
+assert(
+  not mismatched_ok and mismatched_err:find("differs", 1, true),
+  "different admitted TUI/server revisions were paired"
+)
+assert(attached == 2, "mismatched revision launched a replacement TUI")
 vim.fn.writefile({ "#!/bin/sh", "sleep 0.3", "printf 'opencode v2.0.26-mkchad.1\\n'" }, selected_binary)
 local interrupted_attachment
 api.ensure_local_tui(state, function(value)
