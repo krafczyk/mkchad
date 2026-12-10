@@ -390,18 +390,21 @@ recorded lifecycle owners. Unchanged formatting debt is compared to the prior
 revision rather than reformatted into this unit. No final release, image,
 database, source-configuration or live-adoption qualification is implied.
 
-## Source branches for the next container test
+## Source branches and deployment selection
 
 The configuration changes are on MkChad `mkchad-v1-2` and host configuration
-`schumann-mkchad-v1-2`. They prepare the existing managed workflow for an operator
+`mkchad-v1-2`. They prepare the existing managed workflow for an operator
 trial; they do not change the live checkout, lazy lock, npm prefix or processes.
+The historical U22/U23 evidence above retains its original source identities;
+current release/config qualification is recorded in the parent's
+[deployment selection](../../docs/deployment/opencode-v2-qualification.md).
 
 | Selection | Required source/value |
 | --- | --- |
-| Managed binary | Released `2.0.26-mkchad.1` in the selected image's writable prefix |
+| Managed binary | Released `2.5.1-mkchad.2` in the selected image's writable prefix |
 | Editor adapter | `opencode.nvim` commit `52d848181a8b1fd9f57500666651b26184250dfc` |
-| CE server plugin | `eb1725c769469e031ed140c054da3b1236dd530c` in the host's `opencode.jsonc` |
-| Direct selected-session TUI adapter | `43eff7221419a8d3549f664263a9e28a922b19c2` in the host's `cli.json` |
+| CE server plugin | `ecb9aad26917ea62af17c3f4eac81996a214e417` in the host's `opencode.jsonc` |
+| Direct selected-session TUI adapter | Built runtime from `46c06644eae3fdb43f410923bf6ad61208809691`, installed `dist` path in the host's `cli.json` |
 | Codex usage | npm `opencode-codex-usage@2.2.2`, native server/TUI wrapper directories in the selected prefix |
 
 Schumann's configuration documents the x64/Node24 auxiliary paths and exact npm
@@ -410,6 +413,11 @@ ordered permissions and CE policy. MkChad's additional `opencode.jsonc` retains
 automatic compaction with 20K buffer/8K keep and does not override that ceiling.
 The old `opencode-codex-usage@latest` server hook is removed from this additional
 layer; the host config selects the published package's native-v2 entries instead.
+Preserve the authoritative managed database selection during package updates.
+On migrated Schumann, retain explicit `opencode-stable.db`; `.2`'s native
+`latest`-channel default is `opencode.db`, not a request to switch history.
+Preserve the protected password and TLS settings, and check for an unintended
+`OPENCODE_DB` override before activation.
 
 After selecting these source branches in the operator's actual checkouts:
 
