@@ -62,8 +62,12 @@ vim.fn.writefile({ "must-survive-lifecycle-reset" }, cache_marker)
 local fake = vim.fs.joinpath(fake_bin, "opencode")
 vim.fn.writefile({
   "#!/usr/bin/env python3",
-  "import socket, sys, threading",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('standalone-test'); raise SystemExit(0)",
+  "import base64, json, os, socket, sys, threading",
+  "version = 'standalone-test'",
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print(version); raise SystemExit(0)",
+  "tmp = os.path.join(os.environ.get('TMPDIR', os.environ['XDG_STATE_HOME']), 'standalone-backend')",
+  "os.makedirs(tmp, mode=0o700, exist_ok=True)",
+  "authorization = b'Authorization: Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode())",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(32)",
   "def serve(client):",
@@ -74,7 +78,11 @@ vim.fn.writefile({
   "        part = client.recv(4096)",
   "        if not part: return",
   "        request += part",
-  '      body = b\'{\\"healthy\\":true,\\"version\\":\\"standalone-test\\"}\'',
+  "      if authorization not in request.split(b'\\r\\n\\r\\n', 1)[0].split(b'\\r\\n'):",
+  "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
+  "      if not request.startswith(b'GET /api/info '):",
+  "        client.sendall(b'HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
+  "      body = json.dumps(dict(version=version, pid=os.getpid(), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp=tmp))).encode()",
   "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=serve, args=(client,), daemon=True).start()",
@@ -95,6 +103,9 @@ environment.XDG_RUNTIME_DIR = runtime_home
 environment.XDG_DATA_HOME = data_home
 environment.XDG_CACHE_HOME = cache_home
 environment.OPENCODE_PORT = ""
+environment.OPENCODE_PASSWORD = "synthetic-standalone-password"
+environment.OPENCODE_SERVER_USERNAME = "opencode"
+environment.OPENCODE_SERVER_PASSWORD = nil
 environment.PATH = fake_bin .. ":" .. environment.PATH
 
 local function invoke(...)

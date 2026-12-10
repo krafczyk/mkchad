@@ -8,7 +8,6 @@ for _, module in ipairs {
   "mkchad.opencode.inventory_collectors",
   "mkchad.opencode.inventory_evidence",
   "mkchad.opencode.inventory_host",
-  "mkchad.opencode.contracts",
 } do
   package.loaded[module] = nil
 end
@@ -52,6 +51,13 @@ for _, observation in ipairs(omitted.observations) do
     )
 end
 assert(loaded, "loaded plugin identity was inferred from installation")
+for _, item in ipairs(omitted.observations) do
+  if item.id == "mkchad:declared" then
+    assert(item.state == "not_applicable", "inventory fabricated an owner declaration")
+  elseif item.id == "opencode-nvim:declared" then
+    assert(item.state == "unavailable" and item.identity == nil, "inventory fabricated a Lazy commit")
+  end
+end
 local incomplete_observations = vim.deepcopy(omitted.observations)
 table.remove(incomplete_observations, 1)
 assert(
@@ -65,6 +71,9 @@ for _, item in ipairs(malformed.diagnostics) do
 end
 assert(malformed.complete == false and host_invalid)
 
+local previous_lazy = package.loaded["lazy.core.config"]
+local selected_revision = "0123456789abcdef0123456789abcdef01234567"
+package.loaded["lazy.core.config"] = { plugins = { ["opencode.nvim"] = { commit = selected_revision } } }
 local synthetic = collectors.collect {
   config_root = root,
   probe_results = {
@@ -98,11 +107,67 @@ assert(by_id["opencode:selected"].version == "1.18.3-mkchad.7")
 assert(by_id["prereq-curl:installed"].state == "timed_out")
 assert(synthetic.summary.evaluations.unknown >= 1)
 assert(
-  by_id["opencode-nvim:declared"].identity == "52d848181a8b1fd9f57500666651b26184250dfc",
-  "inventory did not report the parent-authoritative opencode.nvim revision"
+  by_id["opencode-nvim:declared"].identity == selected_revision,
+  "inventory did not report the actual Lazy commit selection"
 )
+for _, relation in ipairs(synthetic.relationships) do
+  assert(relation.owner ~= "mkchad" or relation.contract.version == nil, "inventory invented a required server release")
+end
+for _, selection in ipairs { { branch = "main" }, { commit = "not-a-commit" }, { commit = "0123456" } } do
+  package.loaded["lazy.core.config"].plugins["opencode.nvim"] = selection
+  for _, item in ipairs((collectors.collect {}).observations) do
+    if item.id == "opencode-nvim:declared" then
+      assert(item.state == "unavailable" and item.identity == nil, "unproven Lazy identity was fabricated")
+    end
+  end
+end
+package.loaded["lazy.core.config"] = previous_lazy
 
-local scratch_root = "/tmp/mkchad-v1"
+local function selected_probe(result)
+  local model = collectors.collect { fallback = true, probe_results = { opencode = result } }
+  for _, item in ipairs(model.observations) do
+    if item.id == "opencode:selected" then
+      return item
+    end
+  end
+  error "missing selected OpenCode observation"
+end
+for _, label in ipairs { "local", "dev-abcdef", "2.4.5", "2.4.5-mkchad.1", "dev-" .. string.rep("a", 114) } do
+  for _, output in ipairs { label, label .. "\n", "opencode v" .. label .. "\r\n" } do
+    local item = selected_probe { code = 0, stdout = output }
+    assert(item.state == "present" and item.version == label, "selected version was lost: " .. label)
+  end
+end
+for _, output in ipairs {
+  "",
+  " local",
+  "local ",
+  "opencode local",
+  "opencode v local",
+  "local\nextra",
+  "local\n\n",
+  "local\0",
+  "local" .. string.char(255),
+  string.rep("a", 119),
+  string.rep("a", 128),
+  string.rep("a", 4097),
+} do
+  local item = selected_probe { code = 0, stdout = output }
+  assert(item.state == "unavailable" and item.version == nil, "malformed selected version was admitted")
+  assert(#item.diagnostic_ids == 1, "malformed selected version lost its diagnostic")
+end
+for _, case in ipairs {
+  { { missing = true }, "absent" },
+  { { timed_out = true, stdout = "local" }, "timed_out" },
+  { { code = 1, stdout = "local" }, "unavailable" },
+  { { error = true, code = 0, stdout = "local" }, "unavailable" },
+} do
+  local item = selected_probe(case[1])
+  assert(item.state == case[2] and item.version == nil, "failed probe supplied selected version evidence")
+end
+assert(selected_probe(nil).state == "not_discoverable")
+
+local scratch_root = assert(vim.env.TMPDIR, "use an isolated task temporary root")
 assert(vim.fn.mkdir(scratch_root, "p", 448) ~= 0 or vim.uv.fs_stat(scratch_root))
 local scratch_stat = assert(vim.uv.fs_lstat(scratch_root))
 assert(
@@ -608,6 +673,50 @@ assert(not selected_invoked, "selected OpenCode package was executed for version
 for _, item in ipairs(selected_model.observations) do
   if item.id == "opencode:selected" then
     assert(item.state == "present" and item.version == "1.18.9-mkchad.2", "package identity was not selected")
+  end
+end
+
+for _, label in ipairs {
+  "local",
+  "dev-abcdef",
+  "2.4.5",
+  "dev-" .. string.rep("a", 114),
+  "not a version",
+  string.rep("a", 119),
+} do
+  vim.fn.writefile({
+    vim.json.encode { name = "opencode-ai", version = label, bin = { opencode = "./bin/opencode" } },
+  }, vim.fs.joinpath(selected_package, "package.json"))
+  local model
+  local finish = collectors.collect_async({
+    npm_root = selected_npm_base,
+    executables = {
+      opencode = selected_executable,
+      sprint_loop = false,
+      git = false,
+      python = false,
+      node = false,
+      curl = false,
+    },
+    probe = function()
+      error "selected package must not execute for version evidence"
+    end,
+  }, function(value)
+    model = value
+  end)
+  finish { persisted_state = "absent", running_state = "unavailable" }
+  assert(
+    vim.wait(5000, function()
+      return model ~= nil
+    end, 10),
+    "development package collector did not finish"
+  )
+  local valid = label ~= "not a version" and #label <= 118
+  for _, item in ipairs(model.observations) do
+    if item.id == "opencode:selected" then
+      assert(item.state == (valid and "present" or "unavailable"), "package version state differs: " .. label)
+      assert(item.version == (valid and label or nil), "package version evidence differs: " .. label)
+    end
   end
 end
 

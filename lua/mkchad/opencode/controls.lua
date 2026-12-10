@@ -1,8 +1,18 @@
 --- Owned-launch observations shared by editor pairing and selected-session controls.
 --- U23 owns dialogs, direct mutations and U22 reconciliation; this host resolves
 --- its owned TUI and dispatches a keymap ID.
-local M = {}
-local contract = require("mkchad.opencode.contracts").direct_controls
+--- Exposes operation-specific capability and command IDs for editor routing and
+--- diagnostics, not lifecycle admission or installed-source provenance.
+local M = {
+  capability = "mkchad.session-controls.u22",
+  commands = {
+    inspect = "session.inspect",
+    resync = "session.resync",
+    ["reload-context"] = "session.reload-context",
+    ["change-directory"] = "session.change-directory",
+    reload = "project.reload",
+  },
+}
 
 local function encode(value)
   return (value:gsub("[^%w%-._~]", function(char)
@@ -16,12 +26,11 @@ local function read(server, path)
       if type(response) == "table" and type(response.data) == "table" then
         resolve(response.data)
       else
-        reject("OpenCode controls require " .. contract.capability .. "; incompatible control response")
+        reject("OpenCode controls require " .. M.capability .. "; incompatible control response")
       end
     end, function(_, _, status)
       reject(
-        status == 404
-            and ("OpenCode controls require " .. contract.capability .. "; selected-session inspection unavailable")
+        status == 404 and ("OpenCode controls require " .. M.capability .. "; selected-session inspection unavailable")
           or "OpenCode control inspection unavailable; check the selected endpoint, CA and authentication before trying again"
       )
     end)
@@ -151,7 +160,7 @@ end
 --- @param server table Existing opencode.nvim Server; never discovered or started here.
 --- @param launch_id string Owned TUI correlation, not an authorization principal.
 --- @param previous table Last captured Target; inspection supplies placement hints.
---- @param action string Key in contracts.direct_controls.commands.
+--- @param action string Key in this module's commands table.
 --- @param current fun():boolean Caller-owned terminal/endpoint lifetime check.
 --- @return Promise<table> promise Resolves {target, server, outcome}; outcome acknowledges
 --- command dispatch only. U23 presents eventual control/refusal/repair feedback.
@@ -161,7 +170,7 @@ end
 function M.dispatch(server, launch_id, previous, action, current)
   local Promise = require "opencode.promise"
   if
-    not contract.commands[action]
+    not M.commands[action]
     or not server
     or not server.protocol
     or server.protocol.version ~= "v2"
@@ -169,7 +178,7 @@ function M.dispatch(server, launch_id, previous, action, current)
     or not previous
     or not previous.sessionID
   then
-    return Promise.reject("OpenCode controls require " .. contract.capability .. " and an owned v2 target")
+    return Promise.reject("OpenCode controls require " .. M.capability .. " and an owned v2 target")
   end
   local dispatched = false
   local function live()
@@ -203,10 +212,10 @@ function M.dispatch(server, launch_id, previous, action, current)
         return Promise.reject "OpenCode target-required: selected Session Location changed before control dispatch"
       end
       if not snapshot.counts or not snapshot.control or not snapshot.directories then
-        return Promise.reject("OpenCode controls require " .. contract.capability .. "; stale inspection capability")
+        return Promise.reject("OpenCode controls require " .. M.capability .. "; stale inspection capability")
       end
       dispatched = true
-      return scoped:tui_execute_command(contract.commands[action], captured)
+      return scoped:tui_execute_command(M.commands[action], captured)
     end)
     :next(function(outcome)
       live()
@@ -216,7 +225,7 @@ function M.dispatch(server, launch_id, previous, action, current)
       if tostring(err):find("editor refused", 1, true) then
         return Promise.reject(
           "OpenCode control dispatch refused; requires "
-            .. contract.capability
+            .. M.capability
             .. " (U23 adapter) and a current selected target; no control completion is implied"
         )
       end

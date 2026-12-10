@@ -53,7 +53,7 @@ vim.fn.writefile({ "ready" }, info_mode)
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, socket, sys, threading",
-  "version = " .. vim.json.encode(version),
+  "version = os.environ.get('MKCHAD_LIFECYCLE_VERSION', " .. vim.json.encode(version) .. ")",
   "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v' + version); raise SystemExit(0)",
   "with open(" .. vim.json.encode(spawn_log) .. ", 'a') as out: out.write(str(os.getpid()) + '\\n')",
   "with open("
@@ -76,7 +76,8 @@ vim.fn.writefile({
   "      if expected and expected not in raw.split(b'\\r\\n\\r\\n', 1)[0]:",
   "        client.sendall(b'HTTP/1.1 401 Unauthorized\\r\\nContent-Length: 0\\r\\nConnection: keep-alive\\r\\n\\r\\n'); continue",
   "      with open(" .. vim.json.encode(info_mode) .. ") as source: info_mode = source.read().strip()",
-  "      body = json.dumps(dict(version='1.18.35-mkchad.2' if info_mode == 'v1' else '2.0.26-mkchad.10' if info_mode == 'wrong-revision' else version, pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
+  "      reported_version = 'other-' + version[6:] if info_mode == 'wrong-version' else version[:-1] + ('0' if version[-1] != '0' else '1') if info_mode == 'wrong-revision' else version",
+  "      body = json.dumps(dict(version=reported_version, pid=os.getpid() + (1 if info_mode == 'wrong-pid' else 0), urls=['http://127.0.0.1:' + sys.argv[-1]], paths=dict(tmp='/tmp/direct-fixture'), capabilities=dict(persistentPty=info_mode != 'no-pty'))).encode()",
   "      status = b'500 Failed' if info_mode == 'failed' else b'503 Unavailable' if info_mode == 'not-ready' else b'200 OK'",
   "      client.sendall(b'HTTP/1.1 ' + status + b'\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
@@ -84,6 +85,47 @@ vim.fn.writefile({
 }, fake)
 assert(vim.uv.fs_chmod(fake, 493))
 vim.env.PATH = root .. ":" .. vim.env.PATH
+
+-- Guard rejected boundaries without allowing an unsafe regression to orphan a child.
+local function check_rejected_boundaries(tls)
+  local original_spawn, original_rename = vim.uv.spawn, vim.uv.fs_rename
+  local detached_spawns, publications = 0, 0
+  vim.uv.spawn = function(executable, options, callback)
+    if options.detached and type(options.stdio[2]) == "number" then
+      detached_spawns = detached_spawns + 1
+      return nil, "boundary fixture refuses detached launches"
+    end
+    return original_spawn(executable, options, callback)
+  end
+  vim.uv.fs_rename = function(source, destination, ...)
+    for _, name in ipairs { "launch", "pending", "state" } do
+      if destination == lifecycle.paths()[name] then
+        publications = publications + 1
+      end
+    end
+    return original_rename(source, destination, ...)
+  end
+  local boundaries_ok, boundaries_err = xpcall(function()
+    vim.fn.writefile({ vim.json.encode { tls_proxy = tls } }, server_config)
+    assert(vim.uv.fs_chmod(server_config, 384))
+    assert(lifecycle.load_server_config())
+    for _, length in ipairs { 119, 128, 129 } do
+      vim.env.MKCHAD_LIFECYCLE_VERSION = "dev-" .. string.rep("a", length - 4)
+      local accepted, refusal = await(vim.g.opencode_opts.server.ensure, 40000)
+      assert(not accepted and refusal:find("malformed version evidence", 1, true), refusal)
+      assert(detached_spawns == 0, "rejected version attempted a detached launch")
+      assert(publications == 0, "rejected version published lifecycle authority")
+      for _, name in ipairs { "launch", "pending", "state" } do
+        assert(not vim.uv.fs_stat(lifecycle.paths()[name]), "rejected version retained " .. name)
+      end
+      assert(not lifecycle.fence_is_held(), "rejected version retained the lifecycle fence")
+    end
+  end, debug.traceback)
+  vim.uv.spawn, vim.uv.fs_rename = original_spawn, original_rename
+  vim.env.MKCHAD_LIFECYCLE_VERSION = nil
+  assert(boundaries_ok, boundaries_err)
+end
+check_rejected_boundaries(false)
 
 local tui_command, tui_ca
 package.loaded["snacks.terminal"] = {
@@ -113,6 +155,7 @@ assert(state_status == "valid" and state.schema == 3 and state.transport == "loo
 assert(state.url == ("http://127.0.0.1:%d"):format(state.port))
 assert(state.proxy == nil and state.ca_path == nil and state.certificate_identity == nil)
 assert(state.backend.port == state.port)
+assert(state.backend.local_version == "opencode v" .. version)
 assert(lifecycle.process_is_owned(state))
 assert(lifecycle.process_listens_on_port(state.backend.pid, state.port))
 assert(vim.json.decode(vim.fn.readfile(database_log)[1]) == "environment database.db", "backend lost OPENCODE_DB")
@@ -150,13 +193,18 @@ for _, json_mode in ipairs { true, false } do
   else
     assert(result.stdout == "start: healthy\n", result.stdout)
   end
-  assert(
-    (result.stderr:find("warning:", 1, true) ~= nil) == (version ~= "2.0.26-mkchad.1"),
-    "wrong baseline/revision warning behavior: " .. result.stderr
-  )
+  assert(not result.stderr:find("warning:", 1, true), "version label emitted a policy warning: " .. result.stderr)
 end
 assert(#vim.fn.readfile(spawn_log) == admitted_spawns, "standalone start replaced a healthy revision")
-for _, mode in ipairs { "v1", "wrong-revision", "no-pty", "wrong-pid", "failed", "not-ready" } do
+vim.fn.writefile({ "no-pty" }, info_mode)
+local no_pty_ok, no_pty_err = await(vim.g.opencode_opts.server.ensure, 5000)
+assert(no_pty_ok, no_pty_err)
+assert(#vim.fn.readfile(spawn_log) == admitted_spawns, "capability observation replaced a backend")
+assert(
+  table.concat(vim.fn.readfile(lifecycle.paths().state), "\n") == admitted_bytes,
+  "capability observation rewrote authority"
+)
+for _, mode in ipairs { "wrong-version", "wrong-revision", "wrong-pid", "failed", "not-ready" } do
   vim.fn.writefile({ mode }, info_mode)
   local admitted, refusal = await(vim.g.opencode_opts.server.ensure, 5000)
   assert(not admitted and refusal, mode .. " info was admitted")
@@ -298,6 +346,7 @@ lifecycle.release_lock()
 assert(lifecycle.read_launch_intent() == nil)
 vim.g.mkchad_opencode_test_fail_pending_write = nil
 vim.g.mkchad_opencode_test_pidfd_helper = nil
+check_rejected_boundaries(true)
 vim.uv.fs_unlink(server_config)
 
 print "opencode direct lifecycle tests passed"

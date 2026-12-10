@@ -1,36 +1,28 @@
 --- Narrow managed-v2 launch and authenticated-info interpretation.
 --- Pure helpers neither discover services nor spawn, signal, replace, resume,
 --- log, or persist anything. Callers own process/listener/TLS proof and deadlines.
-local contract = require("mkchad.opencode.contracts").managed_protocol
-local M = {}
+--- info_path is the authenticated readiness endpoint, not a release declaration.
+local M = {
+  info_path = "/api/info",
+}
+local username = "opencode"
 
---- Admit the baseline or a later MkChad revision of the same upstream version.
+--- Parse bounded version evidence without release, family or revision admission policy.
 --- @param value string CLI `opencode v<version>` (optional final newline) or version.
---- @return string|nil version Canonical version, or nil on malformed/incompatible versions.
+--- Labels contain 1-118 alphanumeric/dot/plus/underscore/hyphen characters,
+--- begin with an alphanumeric character, and may name development builds.
+--- The 118-byte bound reserves the ten-byte `opencode v` prefix within the
+--- existing 128-byte process-record and TLS broker evidence fields.
+--- @return string|nil version Canonical label, or nil on malformed output.
 --- @return string|nil error Actionable refusal; never includes supplied output.
---- @return string|nil warning Non-baseline revision notice; admission is not build qualification.
 function M.version(value)
   if type(value) == "string" then
     value = value:gsub("\r?\n$", ""):gsub("^opencode v", "")
-    if value == contract.version then
+    if #value <= 118 and value:match "^[0-9A-Za-z][0-9A-Za-z.+_-]*$" then
       return value
     end
-    local upstream, revision = value:match "^(%d+%.%d+%.%d+)%-mkchad%.([1-9]%d*)$"
-    local baseline, minimum = contract.version:match "^(%d+%.%d+%.%d+)%-mkchad%.(%d+)$"
-    if #value <= 128 and upstream == baseline and revision and tonumber(revision) >= tonumber(minimum) then
-      return value,
-        nil,
-        "Managed OpenCode "
-          .. value
-          .. " differs from qualified baseline "
-          .. contract.version
-          .. "; continuing with a same-upstream MkChad revision, not claiming build qualification"
-    end
   end
-  return nil,
-    "Managed OpenCode requires pinned v2 upstream and minimum MkChad revision "
-      .. contract.version
-      .. "; select the qualified binary and explicitly stop incompatible generations before retrying"
+  return nil, "Managed OpenCode returned malformed version evidence; select a binary with bounded version output"
 end
 
 --- Resolve fixed v2 Basic auth and intentionally mirror its password for v1 clients.
@@ -40,8 +32,8 @@ end
 --- @return string|nil error Refusal of incompatible username or malformed password.
 --- Missing passwords produce no password keys; launch callers must refuse them.
 function M.credentials(environment)
-  local username = environment.OPENCODE_SERVER_USERNAME
-  if username and username ~= "" and username ~= contract.username then
+  local configured_username = environment.OPENCODE_SERVER_USERNAME
+  if configured_username and configured_username ~= "" and configured_username ~= username then
     return nil, "Managed v2 requires fixed username opencode; remove the incompatible configured username"
   end
   local password = environment.OPENCODE_PASSWORD
@@ -55,7 +47,7 @@ function M.credentials(environment)
     return nil, "Managed OpenCode password must be a non-empty control-free string of at most 4096 bytes"
   end
   return {
-    OPENCODE_SERVER_USERNAME = contract.username,
+    OPENCODE_SERVER_USERNAME = username,
     OPENCODE_PASSWORD = password,
     OPENCODE_SERVER_PASSWORD = password,
   }
@@ -83,8 +75,8 @@ end
 --- @param body string Bounded JSON response body, supplied by transport owner.
 --- @param expected table Recorded backend pid and local CLI version (pid, version).
 --- @param failure string|nil `timeout` or `unavailable` from bounded transport.
---- @return table|nil info Only a 200 admitted response matching the selected CLI version,
---- recorded PID and required capabilities; a revision warning does not relax identity.
+--- @return table|nil info Only a well-formed 200 response matching the selected CLI
+--- version and recorded PID; capabilities are informational, not readiness gates.
 --- @return table detail Stable kind/message; a 503 without an explicit phase code
 --- remains not-ready. Transport failure never proves a lifecycle phase.
 function M.readiness(status, body, expected, failure)
@@ -129,10 +121,7 @@ function M.readiness(status, body, expected, failure)
     or info.pid < 1
     or info.pid % 1 ~= 0
   then
-    return refuse(
-      "incompatible",
-      "Managed info version or PID differs from the selected pinned backend; refusing replacement"
-    )
+    return refuse("incompatible", "Managed info version or PID differs from the selected backend; refusing replacement")
   end
   if
     type(info.paths) ~= "table"
@@ -147,11 +136,6 @@ function M.readiness(status, body, expected, failure)
   for _, url in ipairs(info.urls) do
     if type(url) ~= "string" or not url:match "^https?://" or url:find "[%z\1-\31\127]" then
       return refuse("incompatible", "Managed v2 info contains malformed URLs")
-    end
-  end
-  for _, capability in ipairs(contract.required_capabilities) do
-    if type(info.capabilities) ~= "table" or info.capabilities[capability] ~= true then
-      return refuse("incompatible", "Managed v2 endpoint lacks required capability " .. capability)
     end
   end
   return info, { kind = "healthy", status = status }

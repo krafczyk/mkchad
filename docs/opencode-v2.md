@@ -17,7 +17,7 @@ retain the [shared-server contract](../README.md#opencode-shared-server).
 
 For each new local terminal lifecycle, MkChad:
 
-1. Requires the U15/U16 editor API and verifies the selected pinned native binary.
+1. Requires the U15/U16 editor API and verifies the selected native binary.
 2. Resolves the canonical native Location, then creates **one fresh empty
    Session** through authenticated `POST /api/session`. No prompt or provider
    request is submitted. It never chooses an existing Session from a listing.
@@ -62,13 +62,16 @@ explicit endpoint/target rather than invoke MkChad's automatic local launcher.
 
 ## Component admission and compatibility
 
-The qualification baseline is `2.0.26-mkchad.1`; later same-upstream
-`2.0.26-mkchad.N` revisions warn rather than fail admission. Earlier revisions,
-stock builds and different upstream versions remain refused. The authenticated
-server must exactly match its recorded CLI version, and the selected TUI must
-match that server. Warnings do not authorize replacing a running generation or
-attest build provenance or editor/CE compatibility. Standalone warnings use stderr
-without changing JSON stdout; new editor TUI attachments notify in Neovim.
+Managed lifecycle operations have no hard-coded release, MkChad-family, upstream
+version, minimum revision or source-identity admission policy. Well-formed stock
+`2.4.5`, fork `2.4.5-mkchad.1`, older same-protocol and development labels are
+accepted without release-policy warnings. The authenticated server must exactly
+match its recorded CLI version, and the selected TUI must match that server.
+This generation-consistency check neither qualifies a build nor attests source
+provenance or editor/CE compatibility. The authenticated `/api/info` response
+must still have the recorded PID and valid paths/URLs; capabilities, including
+`persistentPty`, are informational for lifecycle readiness. Missing actual API
+operations fail at the affected operation, not based on the release label.
 The editor requires callable
 U15/U16 target/action/form/recovery APIs before creating a Session or terminal;
 an old plugin fails with an actionable `U15/U16` candidate-selection diagnostic.
@@ -79,17 +82,23 @@ or the affected operation's explicit refusal. Neither a CE package version nor
 an inventory `tested-with` declaration replaces these gates. See CE's owning
 [v2 contract](../../compound-engineering/docs/integrations/opencode-v2.md).
 
-Revision-admission regressions exercise `.1` without a warning and `.3` with a
-warning through real isolated standalone starts (human and JSON), authenticated
-info, generation reuse and explicit stop. Pure readiness and editor tests reject
+Historical revision-admission regressions exercised `.1` without a warning and
+`.3` with a warning through real isolated standalone starts (human and JSON), authenticated
+info, generation reuse and explicit stop under the former policy. Those receipts
+do not describe current release admission. Pure readiness and editor tests rejected
 different admitted CLI/server revisions, malformed versions and other upstream
-versions; native PID/capability checks remain in place. Eight focused Lua
-commands passed, including direct and TLS lifecycle, pairing, command adapter,
+versions; the capability gate has since been removed, while PID checks remain.
+Eight focused Lua commands passed, including direct and TLS lifecycle, pairing, command adapter,
 contracts and executable identity. These deterministic fixture results do not
 qualify an installed image or change a live service. An initial TLS fixture hit
 the Unix-socket path limit; its shorter-root rerun passed. Command receipts are
 under `/tmp/mkchad-v1/opencode-v2-port/release-admission/runs/`, with the passing
 TLS receipt at `/tmp/mkchad-v1/admission/runs/tls/`.
+
+Current regressions accept stock, fork, older same-protocol and development
+labels, including when `persistentPty` is absent or false. Wrong PID, mismatched
+CLI/server versions, malformed info, missing authentication and unavailable
+endpoints still fail; controls retain their operation-specific API checks.
 
 The historical candidate selections below retain their original evidence
 identities. The source branch now pins the ported editor
@@ -270,15 +279,20 @@ and reachable command before dispatch. U23 separately checks callable generated
 control methods and native `captureSession()`; absent/old hosts cannot invoke a
 fallback mutation. UI replacement or terminal closure fences pending work.
 
-`contracts.direct_controls.capability = "mkchad.session-controls.u22"` names
+`controls.capability = "mkchad.session-controls.u22"` in
+`lua/mkchad/opencode/controls.lua` names
 that **required consumer contract**. It is not an advertised `/api/info` flag,
 an installed-provenance attestation or a new authorization principal. Info reports
 the requirement independently of numeric version, not as a verified installed
-capability. The selected managed binary baseline is now `2.0.26-mkchad.1`, matching
-the measured U22 candidate. Later revisions of that same upstream version are
-allowed with a baseline warning. Old `.0`, stock numeric v2, different upstream
-versions and mixed v1 binaries fail admission; admitted versions still need actual control/target
-capability. The source branch now selects the ported editor above; final
+capability. The controls module owns these operation IDs; the protocol module
+owns `/api/info` and Basic authentication semantics. No `contracts.lua` owner
+declaration or replacement server-release policy exists. A server version label
+does not prove control/target capability: actual responses are checked per action.
+Inventory reads a full declared editor commit from the loaded Lazy specification
+when available. Headless or incomplete selections retain an unavailable declared
+identity; the fixed `mkchad:declared` slot is `not_applicable`. Neither is fabricated
+from a deleted declaration or treated as a required server release.
+The source branch still selects the ported editor above as an ordinary Lazy pin; final
 container/deployment and inventory qualification remains a separate boundary.
 
 The host returns dispatch acknowledgment, never asynchronous control completion.

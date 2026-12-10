@@ -1,4 +1,5 @@
 local config = assert(arg[1], "pass the MkChad config path")
+local version = arg[3] or "2.0.26-mkchad.1"
 vim.env.OPENCODE_PASSWORD = "u6-synthetic-lifecycle-password"
 vim.g.mkchad_opencode_test_api = true
 vim.g.mkchad_opencode_test_server_config = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME, "server.json")
@@ -44,7 +45,8 @@ local request_log = vim.fs.joinpath(root, "requests.log")
 vim.fn.writefile({
   "#!/usr/bin/env python3",
   "import base64, json, os, socket, sys, threading, time",
-  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v2.0.26-mkchad.1'); raise SystemExit(0)",
+  "version = " .. vim.json.encode(version),
+  "if len(sys.argv) > 1 and sys.argv[1] == '--version': print('opencode v' + version); raise SystemExit(0)",
   "expected = b'Basic ' + base64.b64encode(('opencode:' + os.environ['OPENCODE_PASSWORD']).encode())",
   "sock = socket.socket(); sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
   "sock.bind(('127.0.0.1', int(sys.argv[-1]))); sock.listen(64)",
@@ -67,7 +69,7 @@ vim.fn.writefile({
   "      if target == b'/event':",
   '        client.sendall(b\'HTTP/1.1 200 OK\\r\\nContent-Type: text/event-stream\\r\\nConnection: keep-alive\\r\\n\\r\\ndata: {\\"type\\":\\"server.connected\\"}\\n\\n\')',
   "        while True: time.sleep(1)",
-  "      body = json.dumps(dict(version='2.0.26-mkchad.1', pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
+  "      body = json.dumps(dict(version=version, pid=os.getpid(), urls=['http://127.0.0.1'], paths=dict(tmp=os.environ['TMPDIR']), capabilities=dict(persistentPty=True))).encode()",
   "      client.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: ' + str(len(body)).encode() + b'\\r\\nConnection: keep-alive\\r\\n\\r\\n' + body)",
   "while True:",
   "  client, _ = sock.accept(); threading.Thread(target=handle, args=(client,), daemon=True).start()",
@@ -130,6 +132,7 @@ local state, state_status = lifecycle.read_state()
 assert(state and state_status == "valid" and state.schema == 4 and state.transport == "tls-proxy")
 assert(state.url == ("https://127.0.0.1:%d"):format(state.port))
 assert(state.backend.port ~= state.port and state.backend.port >= 49152)
+assert(state.backend.local_version == "opencode v" .. version)
 for _, process in ipairs { state.proxy, state.backend } do
   assert(type(process.process_executable_dev) == "string" and type(process.process_executable_ino) == "string")
   assert(type(process.executable_dev) == "string" and type(process.executable_ino) == "string")

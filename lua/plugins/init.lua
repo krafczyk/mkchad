@@ -1,5 +1,3 @@
-local opencode_contracts = require "mkchad.opencode.contracts"
-
 return {
   {
     "stevearc/conform.nvim",
@@ -168,7 +166,7 @@ return {
 
   {
     "krafczyk/opencode.nvim",
-    commit = opencode_contracts.opencode_nvim_revision,
+    commit = "52d848181a8b1fd9f57500666651b26184250dfc",
     cmd = { "Opencode", "OpenCodeStart", "OpenCodeStop", "OpenCodeInfo", "OpenCodeReload" },
     keys = {
       {

@@ -9,22 +9,22 @@
 The [v2 integration guide](docs/opencode-v2.md) documents U17's managed launch
 pairing and installed Checkpoint A evidence, plus U24's direct-control consumer
 and representative installed TLS evidence. Branch `mkchad-v1-2` now selects the
-ported editor revision `52d84818...` and managed baseline `2.0.26-mkchad.1` for
-the operator's next test. Pair it with Schumann's `schumann-mkchad-v1-2` source
+ported editor revision `52d84818...` as an ordinary Lazy dependency pin.
+Pair it with Schumann's `schumann-mkchad-v1-2` source
 configuration, including native CE, reload and usage plugins. See the guide's
 [source-branch test procedure](docs/opencode-v2.md#source-branches-for-the-next-container-test).
 Final image/deployment qualification remains separate from these source selections.
 
-### Pinned v2 launch adapter (U4)
+### Managed launch adapter
 
-Managed launch uses `2.0.26-mkchad.1` as its qualification baseline. Later
-`2.0.26-mkchad.N` revisions, including `.2` and `.3`, are admitted with a warning,
-not refused merely because their MkChad revision changed. Earlier revisions,
-stock OpenCode and different upstream versions remain refused. This admission
-policy does not qualify an untested build or infer plugin capabilities.
-Standalone healthy results put revision warnings on stderr, including with
-`--json`; stdout and exit codes retain their existing contract. New editor TUI
-attachments show the warning through Neovim notifications.
+Managed start, stop and status do not require a particular server release,
+MkChad family, upstream version, minimum revision or source provenance.
+Well-formed stock, fork and development version labels are accepted without
+release-policy warnings, including `2.4.5`, `2.4.5-mkchad.1` and older releases
+that implement the same protocol. This is not qualification of those builds:
+the actual API responses and process/listener/TLS identity remain authoritative.
+There is no centralized `contracts.lua` release declaration. The editor plugin's
+commit remains selected in `lua/plugins/init.lua`, independently of server versions.
 
 Launch uses an explicit selected binary with
 `serve --hostname 127.0.0.1 --port <selected port>`. Each local TUI
@@ -34,20 +34,21 @@ the U17 managed editor adds its fresh `--editor-launch` and exact initial
 It never falls back to native daemon discovery, replacement, or a private
 server. The container profile and lifecycle process/listener/TLS ownership
 checks remain authoritative. Raw native service commands are a separate mode.
-Version admission alone is not build-source attestation.
+Version evidence alone is not build-source attestation.
 
-Readiness is an authenticated `GET /api/info`, requiring the admitted version
+Readiness is an authenticated `GET /api/info`, requiring the well-formed version
 to exactly match the recorded backend's CLI version,
-recorded backend PID, paths/URLs, and `capabilities.persistentPty = true`.
+recorded backend PID and valid paths/URLs. Capabilities (including
+`persistentPty`) are informational, not global lifecycle gates.
 The selected TUI binary must also exactly match that authenticated server version.
 Updating the package does not replace a live generation: explicitly stop the old
 managed server and start again before attaching the updated TUI.
-The v1 `healthy:true` response is not readiness evidence. Incompatible info or
-binary families refuse with an actionable diagnostic and do not trigger
+The v1 `healthy:true` response alone is not readiness evidence. Malformed info or
+CLI/server version mismatches refuse with an actionable diagnostic and do not trigger
 replacement of a recorded live generation. HTTP 401/403, 500 initialization
 failure, malformed JSON, and bounded transport timeout are distinct failures.
-The qualified native server includes `service_starting`, `service_stopping`, or
-`service_failed` in non-ready info responses. A 503 without an explicit code
+The historically qualified native server includes `service_starting`,
+`service_stopping`, or `service_failed` in non-ready info responses. A 503 without an explicit code
 remains `not-ready`; transport loss or timeout does not prove a phase. Shutdown
 may close the connection before a stopping response can be delivered. Broker
 stopping observations remain distinct.
@@ -61,8 +62,8 @@ is refused. Passwords travel in environment variables and protected curl stdin,
 never argv, machine results, or diagnostics. Missing passwords refuse launch;
 MkChad does not discover a native generated password.
 
-U4 qualifies the Lua launch/info adapter and isolated native startup and
-attachment. U5 additionally qualifies the credential-free Java connection proof,
+The historical U4 evidence qualifies the Lua launch/info adapter and isolated
+native startup and attachment. U5 additionally qualifies the credential-free Java connection proof,
 CA-pinned authenticated info and explicit native TUI attachment through the host
 TLS broker. U6's bounded native lifecycle proof passed as described below;
 U7 additionally passed the isolated Linux x64 CPU container proof. Final images
@@ -90,7 +91,7 @@ HTTP 200 or 401 response with a drained Content-Length body and a reusable
 connection permits exact reverse-tuple/socket-inode/process proof. Neither status
 nor the probe body establishes application readiness. Only the separate
 CA-pinned authenticated info check can admit a managed attachment, requiring the
-recorded PID, pinned version and persistent-PTY capability. A rejected password,
+recorded PID, matching CLI/server version and valid paths/URLs. A rejected password,
 wrong process/tuple or certificate identity refuses attachment. Malformed,
 truncated, oversized, chunked or closing probe responses fail before forwarding
 client credentials; timeout or backend death never causes stream reconnection.
@@ -417,9 +418,9 @@ control-socket path and device/inode, plus immutable runtime and launch
 executable identity, exact argv, PID start time, boot identity, listener proof,
 and certificate identity for the broker and backend. Direct HTTP remains schema
 3. Schema 2 and schema 3 TLS records retain their existing exact ownership/stop
-proof route. Reuse additionally requires the pinned v2 authenticated-info
-contract; a v1 generation is refused and must be explicitly stopped before
-launching the selected v2 binary.
+proof route. Reuse additionally requires well-formed authenticated info matching
+the recorded backend PID and CLI version. Incompatible protocol responses refuse
+reuse; explicitly stop the old generation before launching a different binary.
 State paths and PIDs are evidence, not authority by themselves: MkChad also
 requires current-user private path checks and exact process, boot, executable,
 argv, listener, certificate, and control-socket evidence before it uses a
@@ -548,7 +549,7 @@ signalable because their records lack the immutable identity required by the
 current lifecycle. Stop a live legacy process through trusted OS process
 accounting; once it is dead, the next lifecycle operation removes its stale
 state and attempts a schema-4 TLS generation (or schema-3 direct generation),
-subject to the pinned v2 admission and qualification boundaries described above.
+subject to the protocol, ownership and authentication checks described above.
 
 Schema-2 state created before immutable executable device/inode fields were
 added is malformed and is never used to signal a process. Recovery is bounded:

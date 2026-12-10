@@ -1,7 +1,10 @@
+--- Bounded observational component inventory; never admits server releases.
+--- Installed metadata and loaded Lazy selections are evidence only, not proof of
+--- loaded code provenance. Missing declarations retain explicit schema slots.
 local inventory = require "mkchad.opencode.inventory"
-local contracts = require "mkchad.opencode.contracts"
 local evidence = require "mkchad.opencode.inventory_evidence"
 local host_transport = require "mkchad.opencode.inventory_host"
+local protocol = require "mkchad.opencode.protocol"
 local M = {}
 
 local uv = vim.uv
@@ -115,6 +118,17 @@ local function parse_version(result, pattern, first_line)
   end
   local line = first_line and result.stdout:match "^([^\r\n]+)" or result.stdout:match "^([^\r\n]+)[\r\n]*$"
   local version = line and line:match(pattern)
+  return bounded(version, 128) and version or nil
+end
+
+local function parse_opencode_version(result)
+  if probe_state(result) ~= "present" then
+    return nil
+  end
+  if type(result.stdout) ~= "string" or #result.stdout > 4096 or not pcall(vim.str_utfindex, result.stdout) then
+    return nil
+  end
+  local version = protocol.version(result.stdout)
   return bounded(version, 128) and version or nil
 end
 
@@ -619,13 +633,17 @@ local function build(options, probes)
   host_observation("nvim-image", "selected", host.selected_image, "host-image-v1")
   host_observation("nvim-image", "persisted", host.persisted_instance, "host-instance-v1")
 
-  table.insert(observations, observation("mkchad", "declared", "present", "mkchad-contract-v1"))
-  declarations["mkchad:declared"] = contracts
+  table.insert(observations, observation("mkchad", "declared", "not_applicable", "no-owner-declaration-v1"))
+  local lazy = package.loaded["lazy.core.config"]
+  local plugin = type(lazy) == "table" and type(lazy.plugins) == "table" and lazy.plugins["opencode.nvim"]
+  local revision = type(plugin) == "table" and plugin.commit
+  local declared_identity = type(revision) == "string" and #revision == 40 and revision:match "^[0-9a-f]+$" and revision
+    or nil
   table.insert(
     observations,
-    observation("opencode-nvim", "declared", "present", "mkchad-plugin-revision-v1", {
-      identity_kind = "git-commit-v1",
-      identity = contracts.opencode_nvim_revision,
+    observation("opencode-nvim", "declared", declared_identity and "present" or "unavailable", "lazy-spec-v1", {
+      identity_kind = declared_identity and "git-commit-v1" or nil,
+      identity = declared_identity,
     })
   )
   git_observation(
@@ -753,7 +771,7 @@ local function build(options, probes)
   table.insert(observations, observation("compound-engineering", "loaded", "unprovable", "owner-attestation-v1"))
 
   local selected_state = probe_state(probes.opencode)
-  local selected_version = parse_version(probes.opencode, "^v?([0-9][0-9A-Za-z.+_-]*)$")
+  local selected_version = parse_opencode_version(probes.opencode)
   if selected_state == "present" and not selected_version then
     selected_state = "unavailable"
   end
@@ -901,8 +919,22 @@ local function build(options, probes)
       declarations[cached_id] = nil
     end
   end
+  local plugin_selection = {
+    id = "mkchad:ships-opencode-nvim",
+    type = "ships",
+    owner = "mkchad",
+    source_observation_id = "opencode-nvim:declared",
+    target_observation_id = "opencode-nvim:installed",
+    contract = { kind = "identity", profile = "git-commit-v1" },
+    diagnostic_ids = {},
+  }
+  plugin_selection.result = inventory.evaluate(
+    plugin_selection,
+    by_id[plugin_selection.source_observation_id],
+    by_id[plugin_selection.target_observation_id]
+  )
+  table.insert(relationships, plugin_selection)
   for _, source_id in ipairs {
-    "mkchad:declared",
     "nvim-image:shipped",
     "opencode-nvim:installed",
     "opencode-project-reload:installed",
@@ -915,15 +947,14 @@ local function build(options, probes)
     if metadata then
       for _, declaration in ipairs(metadata.relationships) do
         local target = target_for(observations, declaration.target_component, declaration.type)
-        local relationship_source_id = source_id == "mkchad:declared" and "opencode-nvim:declared" or source_id
         table.insert(relationships, {
           id = source_id .. ":" .. declaration.id,
           type = declaration.type,
           owner = metadata.component_id,
-          source_observation_id = relationship_source_id,
+          source_observation_id = source_id,
           target_observation_id = target and target.id or nil,
           contract = declaration.contract,
-          result = inventory.evaluate(declaration, by_id[relationship_source_id], target),
+          result = inventory.evaluate(declaration, by_id[source_id], target),
           diagnostic_ids = {},
         })
       end
@@ -962,11 +993,21 @@ local function build(options, probes)
   return inventory.model(component_list(observations), observations, relationships, diagnostics)
 end
 
+--- Build a fixed-schema inventory from supplied probes and bounded local metadata.
+--- @param options table? Probe results, lifecycle projection and optional root overrides.
+--- @return table model Partial evidence stays explicit; loaded Lazy commit selection
+--- is reported only when available. Does not load plugins or start services.
+--- Selected OpenCode probes use the protocol's canonical version-label grammar
+--- and bounds; malformed successful output becomes unavailable evidence.
+--- Invalid model inputs raise; asynchronous callers publish fallback evidence.
 function M.collect(options)
   options = options or {}
   return build(options, options.probe_results)
 end
 
+--- Build an incomplete inventory after collection failure, without filesystem discovery.
+--- @param lifecycle table? Already observed lifecycle projection.
+--- @return table model Fixed observation slots with an internal-error diagnostic.
 function M.fallback(lifecycle)
   return build({ lifecycle = lifecycle or {}, fallback = true, internal_error = true }, {})
 end
@@ -1026,7 +1067,7 @@ local function managed_opencode_result(path)
     not decoded
     or decoded.name ~= "opencode-ai"
     or not bounded(decoded.version, 128)
-    or not decoded.version:match "^[0-9][0-9A-Za-z.+_-]*$"
+    or protocol.version(decoded.version) ~= decoded.version
     or type(decoded.bin) ~= "table"
     or decoded.bin.opencode ~= "./bin/opencode"
   then
@@ -1146,6 +1187,12 @@ local function probe_specs(options)
   }
 end
 
+--- Collect bounded metadata/probes and combine them with a caller lifecycle projection.
+--- @param options table Root overrides and required bounded probe(argv, options, callback).
+--- @param callback fun(model: table) Receives one model; collection errors use fallback.
+--- @return fun(projection: table) Supplies lifecycle evidence, never starts a service.
+--- Runs observational subprocess probes within four seconds; missing probe/callback
+--- arguments raise. Does not infer loaded provenance or required server releases.
 function M.collect_async(options, callback)
   assert(type(callback) == "function")
   options = options or {}

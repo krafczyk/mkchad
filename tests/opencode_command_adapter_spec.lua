@@ -332,7 +332,7 @@ vim.fn.writefile({ "#!/bin/sh", "printf '1.18.35-mkchad.2\\n'" }, selected_binar
 local mixed_ok, mixed_err = await(function(done)
   api.ensure_local_tui(state, done)
 end)
-assert(not mixed_ok and mixed_err:find("pinned v2", 1, true), "replaced selected TUI binary was not refused")
+assert(not mixed_ok and mixed_err:find("differs", 1, true), "replaced selected TUI binary was not refused")
 assert(attached == 2, "incompatible binary launched a replacement TUI")
 vim.fn.writefile({ "#!/bin/sh", "printf 'opencode v2.0.26-mkchad.3\\n'" }, selected_binary)
 local mismatched_ok, mismatched_err = await(function(done)

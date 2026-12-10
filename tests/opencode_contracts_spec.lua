@@ -2,17 +2,13 @@ local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local root = vim.fs.dirname(vim.fs.dirname(source))
 package.path = vim.fs.joinpath(root, "lua", "?.lua") .. ";" .. package.path
 vim.opt.runtimepath:prepend(root)
-package.loaded["mkchad.opencode.contracts"] = nil
-
-local contracts = require "mkchad.opencode.contracts"
 local expected_revision = "52d848181a8b1fd9f57500666651b26184250dfc"
 
-assert(contracts.opencode_nvim_revision == expected_revision, "owner declaration must pin the parent gitlink revision")
-assert(contracts.deployment_interlock_schema == 1, "owner declaration must identify the host deployment lock contract")
-assert(contracts.managed_protocol.version == "2.0.26-mkchad.1", "host must admit the measured U22 candidate")
-assert(contracts.direct_controls.capability == "mkchad.session-controls.u22")
+assert(not vim.uv.fs_stat(vim.fs.joinpath(root, "lua/mkchad/opencode/contracts.lua")), "release-policy module remains")
+local controls = require "mkchad.opencode.controls"
+assert(controls.capability == "mkchad.session-controls.u22")
 assert(
-  vim.deep_equal(contracts.direct_controls.commands, {
+  vim.deep_equal(controls.commands, {
     inspect = "session.inspect",
     resync = "session.resync",
     ["reload-context"] = "session.reload-context",
@@ -24,8 +20,8 @@ assert(
 
 local plugin_source = table.concat(vim.fn.readfile(vim.fs.joinpath(root, "lua", "plugins", "init.lua")), "\n")
 assert(
-  plugin_source:find("commit = opencode_contracts.opencode_nvim_revision", 1, true),
-  "Lazy plugin specification must consume the owner declaration"
+  plugin_source:find('commit = "' .. expected_revision .. '"', 1, true),
+  "Lazy plugin specification must retain its ordinary dependency commit selection"
 )
 
 local config = vim.json.decode(table.concat(vim.fn.readfile(vim.fs.joinpath(root, "opencode.jsonc")), "\n"))

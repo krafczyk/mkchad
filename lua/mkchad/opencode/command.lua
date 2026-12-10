@@ -1,7 +1,7 @@
 --- Standalone lifecycle entrypoint executed with `nvim -u NONE`, without plugins.
 --- Accepts start/status/stop/restart-broker/clear/kill plus --json. Emits one bounded
 --- result, exits 0 for completed observations, 1 for lifecycle refusal, 2 for usage.
---- Admitted non-baseline MkChad revisions warn on stderr without changing JSON stdout.
+--- Version evidence is observed without a release baseline or revision warnings.
 --- Mutating commands delegate owned-process/state effects to lifecycle; status
 --- remains observational. Results expose the selected binary, never credentials.
 --- Stop includes bounded exact-process recovery when published broker control

@@ -1421,7 +1421,7 @@ local function probe_health(state, callback, authenticated)
     "-",
     "--write-out",
     "\n%{http_code}",
-    state.url .. require("mkchad.opencode.contracts").managed_protocol.info_path,
+    state.url .. test_hooks.protocol.info_path,
   }
   local config = ca_config .. 'header = "Accept: application/json"\n'
   local credentials, credential_err = test_hooks.protocol.credentials(vim.fn.environ())
@@ -3978,10 +3978,7 @@ local function ensure_local_tui(state, callback)
   local server_version =
     test_hooks.protocol.version(state.backend and state.backend.server_version or state.server_version)
   if not absolute_path(executable) or not server_version then
-    callback(
-      false,
-      "Managed TUI requires a selected pinned v2 binary and authenticated endpoint; retry with qualified lifecycle assets"
-    )
+    callback(false, "Managed TUI requires a selected binary and authenticated endpoint with valid version evidence")
     return
   end
   local command = test_hooks.protocol.tui_argv(executable, cwd, state.url)
@@ -4083,7 +4080,7 @@ local function ensure_local_tui(state, callback)
       :catch(fail)
   end
   run_subprocess({ executable, "--version" }, { timeout_ms = subprocess_timeout_ms }, function(result, err)
-    local admitted, version_err, warning = test_hooks.protocol.version(result and result.stdout)
+    local admitted, version_err = test_hooks.protocol.version(result and result.stdout)
     if err or not admitted then
       callback(false, version_err or "Unable to verify the selected TUI binary; managed attachment was refused")
       return
@@ -4094,9 +4091,6 @@ local function ensure_local_tui(state, callback)
         "Selected TUI binary version differs from the authenticated server; explicitly stop and start the updated backend"
       )
       return
-    end
-    if warning then
-      vim.notify(warning, vim.log.levels.WARN)
     end
     start_selected_tui()
   end)
@@ -5594,7 +5588,7 @@ function command_adapter.decode(action, stdout)
       result.state = command_adapter.endpoint_state(result.state)
       if not result.state then
         return nil,
-          "mkchad-opencode-server returned an incompatible endpoint; managed attachment requires the pinned v2 version and selected executable"
+          "mkchad-opencode-server returned an incompatible endpoint; managed attachment requires valid version evidence and the selected executable"
       end
     elseif
       (
@@ -6283,7 +6277,7 @@ local function render_info(
   local lines = {
     "State directory: " .. paths().root,
     "Direct controls require: "
-      .. require("mkchad.opencode.contracts").direct_controls.capability
+      .. require("mkchad.opencode.controls").capability
       .. " (checked per action, independently of version)",
     "Server config: " .. server_config_path,
     "State status: " .. state_status,
@@ -6438,7 +6432,7 @@ local function show_info()
       "Generation: " .. (state and state.generation or "inactive"),
       "Server version: " .. (state and state.server_version or "unknown"),
       "Direct controls require: "
-        .. require("mkchad.opencode.contracts").direct_controls.capability
+        .. require("mkchad.opencode.controls").capability
         .. " (checked per action, independently of version)",
       "Plugin SSE: " .. (server and server.connected and "connected" or "disconnected"),
       "Local TUI: "
@@ -6465,7 +6459,7 @@ end
 -- presentation layer.  The standalone entrypoint uses them from a fresh
 -- headless Neovim process; the normal adapter continues to own notifications
 -- and the attached terminal.
---- Ensure a verified authenticated pinned-v2 generation without attaching a TUI.
+--- Ensure a verified authenticated generation without attaching a TUI.
 --- @param callback fun(ok:boolean, error:string|nil, state:table|nil) Completion,
 --- once per caller; returns owned state only after bounded readiness. May spawn
 --- processes and write private lifecycle state; incompatible live info refuses
@@ -7046,7 +7040,7 @@ local function run_opencode_command(opts)
     end)
   elseif action == "info" then
     show_info()
-  elseif require("mkchad.opencode.contracts").direct_controls.commands[action] then
+  elseif require("mkchad.opencode.controls").commands[action] then
     direct_control(action, function(ok, message)
       notify(message, ok and vim.log.levels.INFO or vim.log.levels.WARN)
     end)

@@ -6,7 +6,6 @@ vim.opt.runtimepath:append(plugin)
 local Controls = require "mkchad.opencode.controls"
 local Server = require "opencode.server"
 local Protocol = require "opencode.server.protocol"
-local contract = require("mkchad.opencode.contracts").direct_controls
 local directory = vim.env.TMPDIR .. "/selected-worktree"
 local target = {
   id = "registration",
@@ -175,7 +174,7 @@ previous, mode, server.protocol.directory = target, "ready", directory
 for _, action in ipairs { "inspect", "resync", "reload-context", "change-directory", "reload" } do
   local value, err = invoke(action)()
   assert(value and value.outcome.state == "acknowledged", tostring(err))
-  assert(writes()[#writes()].body.action.command == contract.commands[action])
+  assert(writes()[#writes()].body.action.command == Controls.commands[action])
 end
 local successful_writes = #writes()
 assert(successful_writes == 15)
@@ -218,7 +217,7 @@ assert(#writes() == count + 1, "uncertain control was replayed")
 mode = "unsupported"
 value, err = invoke "reload"()
 assert(
-  not value and tostring(err):find(contract.capability, 1, true),
+  not value and tostring(err):find(Controls.capability, 1, true),
   "missing native adapter lacked capability guidance"
 )
 count = #requests
